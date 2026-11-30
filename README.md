@@ -153,3 +153,7 @@ Set these variables for both Production and Preview before deploying:
 - `VITE_REQUIRE_AUTH=true`
 
 Vercel runs `npm run build:vercel`. The read-only preflight blocks promotion when required variables, historical membership support, entity links, or preference tables are missing. Database migrations remain a separate, explicit step and are never run by the frontend build.
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE).
