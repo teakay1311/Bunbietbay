@@ -7,14 +7,17 @@ jobs:
   build:
     environment: production
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: macos-latest
             command: dist:mac
             artifact: mac-installer
+            installer: release/*.dmg
           - os: windows-latest
             command: dist:win
             artifact: windows-installer
+            installer: release/*.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -25,7 +28,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run typecheck
-      - run: npm run ${{ matrix.command }}
+      - run: npm run ${{ matrix.command }} -- --publish never
         env:
           VITE_NEON_AUTH_URL: ${{ vars.VITE_NEON_AUTH_URL }}
           VITE_NEON_DATA_API_URL: ${{ vars.VITE_NEON_DATA_API_URL }}
@@ -37,4 +40,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: release/*
+          path: ${{ matrix.installer }}
+          if-no-files-found: error
