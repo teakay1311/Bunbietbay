@@ -136,20 +136,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(null);
         return;
       }
-      const { data, error } = await backend.rpc('get_my_app_identity').maybeSingle();
-      if (error) throw error;
+      let identityResult = await backend.rpc('get_my_app_identity').maybeSingle();
       if (request !== sessionRequest.current) return;
-      const identity = data as { id?: string; email?: string } | null;
+      if ((!identityResult.data || Array.isArray(identityResult.data)) &&
+        (!identityResult.error || identityResult.status === 401)) {
+        // A valid login may initially reach the data API with a stale JWT.
+        const fresh = await backend.auth.getSession({ forceFetch: true });
+        if (request !== sessionRequest.current) return;
+        if (fresh.error) throw fresh.error;
+        if (!fresh.data.session || fresh.data.session.user.id !== authSession.user.id) {
+          setSession(null);
+          setAuthError('Phiên đăng nhập đã thay đổi. Hãy đăng nhập lại.');
+          return;
+        }
+        authSession = fresh.data.session;
+        identityResult = await backend.rpc('get_my_app_identity').maybeSingle();
+      }
+      if (request !== sessionRequest.current) return;
+      if (identityResult.error) throw identityResult.error;
+      const identity = identityResult.data as { id?: string; email?: string } | null;
       if (!identity?.id || !identity.email) {
         setSession(null);
-        setAuthError('Hãy xác minh email hoặc liên hệ người quản lý để khôi phục tài khoản.');
+        setAuthError(authSession.user.email_confirmed_at
+          ? 'Mật khẩu đã được chấp nhận, nhưng ứng dụng chưa mở được hồ sơ. Hãy tải lại trang và thử lại.'
+          : 'Hãy xác minh email để tiếp tục đăng nhập.');
         return;
       }
-      const user = { ...authSession.user, id: identity.id, email: identity.email };
+      const nextSession = {
+        ...authSession,
+        user: { ...authSession.user, id: identity.id, email: identity.email },
+      };
+      const { user } = nextSession;
       setSession((existing) => existing?.user.id === user.id && existing.user.email === user.email
         ? existing
-        : { ...authSession, user });
+        : nextSession);
       setIsCodeSent(false);
+      setAuthError(null);
     } catch {
       if (request === sessionRequest.current) {
         setSession(null);
