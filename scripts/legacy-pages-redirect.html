@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bunbietbay đã chuyển địa chỉ</title>
+<main>
+  <h1>Bunbietbay đã chuyển địa chỉ</h1>
+  <p><a id="destination" href="https://bunbietbay.teakay1311.workers.dev/">Mở Bunbietbay</a></p>
+</main>
+<script>
+  const link = document.getElementById('destination');
+  const route = location.hash.startsWith('#/')
+    ? location.hash.slice(1)
+    : location.pathname.replace(/^\/Bunbietbay(?=\/|$)/i, '') + location.search;
+  const incoming = new URL('https://legacy.invalid/' + route.replace(/^\/+/, ''));
+  const destination = new URL(link.href);
+  destination.pathname = incoming.pathname;
+
+  if (incoming.pathname === '/auth/callback' || incoming.pathname === '/reset-password') {
+    destination.pathname = '/login';
+  } else {
+    for (const key of ['tab', 'placeId', 'activityId', 'action']) {
+      const value = incoming.searchParams.get(key);
+      if (value !== null) destination.searchParams.set(key, value);
+    }
+  }
+
+  link.href = destination.href;
+  location.replace(link.href);
+</script>
+</html>
