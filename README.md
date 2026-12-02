@@ -75,6 +75,7 @@ Nếu tài khoản được chuyển từ hệ thống cũ, chọn **Quên mật
 <details>
 <summary>Triển khai bản web</summary>
 
+- Cloudflare Workers Builds tự build và triển khai bản web production khi có commit mới trên nhánh `main`, kể cả khi gộp pull request. Xem kết quả trong mục **Builds** của Worker `bunbietbay`.
 - Chạy `npm run deploy:staging` với biến môi trường Neon của staging.
 - Chạy `npm run deploy` với biến môi trường Neon của production. Wrangler cần quyền triển khai Worker trong tài khoản Cloudflare.
 - Với bộ cài chính thức trên GitHub Actions, đặt ba biến Neon và địa chỉ web trong GitHub Environment `production` trước khi chạy workflow tạo bộ cài.
