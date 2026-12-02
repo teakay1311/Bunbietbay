@@ -44,6 +44,7 @@ jobs:
           mkdir legacy-pages
           cp scripts/legacy-pages-redirect.html legacy-pages/index.html
           cp scripts/legacy-pages-redirect.html legacy-pages/404.html
+          cp scripts/legacy-pages-sw.js legacy-pages/sw.js
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
