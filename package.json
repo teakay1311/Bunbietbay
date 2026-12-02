@@ -1,7 +1,7 @@
 {
   "name": "bunbietbay-teakays-trips",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Travel planning app with itinerary, expenses, members, places, packing, and local desktop storage.",
   "author": "teakay1311",
   "license": "Apache-2.0",
