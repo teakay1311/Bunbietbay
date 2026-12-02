@@ -1,159 +1,85 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+<p align="center">
+  <img src="public/app-logo.svg" alt="Logo Bunbietbay Trips" width="96" height="96">
+</p>
 
-# Run, deploy, and package this app
+# Bunbietbay Trips
 
-This repo now supports 2 runtime modes:
-- web app via Vite
-- desktop app via Electron with local file-based data storage
-- Supabase-backed account login, trip collaboration, invitations, and role-based access
-- optional Cloudinary image storage so photos do not bloat app snapshots
+Bunbietbay Trips giúp bạn lên lịch đi chơi, theo dõi ngân sách và chia tiền khi đi cùng bạn bè. Mỗi chuyến đi có một chỗ để lưu lịch trình, địa điểm, danh sách hành lý, ảnh và nhật ký.
 
-## Run Locally
+## Giao diện ứng dụng
 
-**Prerequisites:**  Node.js
+Ảnh chụp từ ứng dụng với dữ liệu mẫu của chuyến đi Đà Lạt.
 
+### Lịch trình theo ngày
 
-1. Install dependencies:
-   `npm install`
-2. Copy env file if you want account login and multi-user trips:
-   `cp .env.example .env`
-3. Fill in `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` if using Supabase.
-4. Optionally fill in `VITE_CLOUDINARY_CLOUD_NAME` and `VITE_CLOUDINARY_UPLOAD_PRESET` if you want photos stored outside the app snapshot.
-2. Run the app:
-   `npm run dev`
+![Lịch trình Đà Lạt với các hoạt động theo ngày](docs/images/lich-trinh.png)
 
-## Configure Supabase Auth And Workspace Data
+### Ngân sách và chi tiêu
 
-1. Create a Supabase project.
-2. In Supabase SQL Editor, run these files in order:
-   - `supabase/schema.sql`
-   - `supabase/add_trip_enhancements.sql`
-   - `supabase/add_revoked_trip_memberships.sql` (required for existing projects)
-   - `supabase/add_trip_entity_links.sql`
-   - `supabase/add_preferences_and_notebook_permissions.sql`
-   - `supabase/protect_owner_memberships.sql`
-   - `supabase/accept_invitation_function.sql`
-   - `supabase/fix_collaboration_integrity.sql`
-3. Copy `.env.example` to `.env`.
-4. Set:
-   - `VITE_SUPABASE_URL`
-   - `VITE_SUPABASE_ANON_KEY`
-5. In `Authentication -> Sign In / Providers`, enable Email OTP.
-6. Open the hosted web app and sign in by email OTP.
-7. After login:
-   - each account gets a profile in `profiles`
-   - only invited members can open a trip
-   - each trip uses `owner`, `admin`, `editor`, or `viewer` roles
-   - invitations are managed by email in the Trip Members screen
+![Màn hình chi tiêu với ngân sách, số tiền đã chi và số dư](docs/images/chi-tieu.png)
 
-On localhost and desktop, the app can still operate in local mode when you have not signed in yet. On hosted web, login is required when Supabase is configured.
+## Bạn có thể làm gì?
 
-### Recover an existing Supabase project after the revoked-membership update
+- **Lên lịch trình.** Sắp xếp từng ngày, ghi giờ bay, lưu thông tin đặt chỗ và đánh dấu hoạt động đã hoàn thành.
+- **Theo dõi ngân sách và chia tiền.** Ghi ai đã trả và ai cùng chia khoản đó. Ứng dụng tính số tiền mỗi người cần trả hoặc nhận lại.
+- **Chuẩn bị trước khi đi.** Lưu quán ăn, khách sạn và điểm tham quan vào sổ tay. Dùng danh sách hành lý để đánh dấu đồ đã chuẩn bị.
+- **Lên kế hoạch cùng bạn bè.** Mời qua email, cấp quyền xem hoặc sửa, phân công việc và tạo bình chọn. Các tính năng cộng tác trực tuyến dùng Supabase.
+- **Lưu kỷ niệm.** Thêm ảnh và viết nhật ký theo chuyến đi hoặc theo từng hoạt động.
 
-Do not run `schema.sql` again on a database that already contains trips.
+## Cài đặt và bắt đầu
 
-1. Create a Supabase backup, then record row counts for `trips`, `trip_memberships`, `activities`, `expenses`, and `photos`.
-2. Confirm whether `public.trip_memberships.revoked_at` exists in `information_schema.columns`.
-3. Run the additive migrations in order, checking row counts after each file:
-   - `supabase/add_revoked_trip_memberships.sql`
-   - `supabase/add_trip_entity_links.sql`
-   - `supabase/add_preferences_and_notebook_permissions.sql`
-   - `supabase/protect_owner_memberships.sql`
-   - `supabase/accept_invitation_function.sql`
-   - `supabase/fix_collaboration_integrity.sql`
-4. Confirm existing memberships have `revoked_at is null`, then reload the PostgREST schema cache if the API still reports a missing column.
-5. Reload the web app and sign in again. Keep additive columns if the frontend must be rolled back.
+1. Trên macOS, tải tệp `.dmg` từ [GitHub Releases](https://github.com/teakay1311/Bunbietbay/releases). Bạn cũng có thể chạy bản web hoặc tự đóng gói bản Windows từ mã nguồn theo hướng dẫn bên dưới.
+2. Mở mục **Chuyến đi** và tạo chuyến mới với điểm đến, ngày đi và ngân sách dự kiến.
+3. Thêm lịch trình, địa điểm và hành lý trước khi đi. Trong chuyến đi, ghi lại khoản chi, ảnh và nhật ký.
 
-## Configure Cloudinary Photo Storage
+Bản chạy trên máy tính có chế độ lưu dữ liệu trên thiết bị. Khi cấu hình Supabase và đăng nhập, bạn có thể đồng bộ giữa các thiết bị và cộng tác theo quyền được cấp.
 
-If Cloudinary is configured, photo uploads are compressed then sent to Cloudinary, and the app stores only the returned image URL. This keeps trip workspaces lighter and avoids storing large images directly in browser storage.
+## Chạy từ mã nguồn
 
-1. Create a Cloudinary account.
-2. Create an unsigned upload preset.
-3. Copy `.env.example` to `.env` if you have not already.
-4. Set:
-   - `VITE_CLOUDINARY_CLOUD_NAME`
-   - `VITE_CLOUDINARY_UPLOAD_PRESET`
-   - optional `VITE_CLOUDINARY_FOLDER`
-5. Restart the app.
+<details>
+<summary>Cài đặt, kiểm thử và đóng gói</summary>
 
-If these variables are missing, the app falls back to compressed local photo storage and continues to work as before.
+Cần Node.js 22 trở lên và npm.
 
-Current limitation: when using unsigned Cloudinary uploads, deleting a photo inside the app removes the photo from the app state, but does not automatically delete the remote asset from your Cloudinary account.
+```bash
+npm ci
+npm run dev
+```
 
-## Run Desktop Locally
+Mở `http://localhost:3000`. Dùng `npm run dev:desktop` để chạy giao diện cùng Electron.
 
-1. Install dependencies:
-   `npm install`
-2. Start the renderer + Electron shell together:
-   `npm run dev:desktop`
+| Lệnh | Mục đích |
+| --- | --- |
+| `npm test`, `npm run typecheck`, `npm run lint` | Chạy kiểm thử và kiểm tra mã TypeScript |
+| `npm run test:smoke` | Kiểm tra các màn hình chính bằng Playwright với Chromium |
+| `npm run test:electron-smoke` | Build và kiểm tra bản Electron với thư mục dữ liệu tạm |
+| `npm run dist:mac`, `npm run dist:win` | Tạo bộ cài trên hệ điều hành tương ứng trong thư mục `release/` |
 
-Desktop data is stored on the local machine inside the app `userData` directory. In the installed app, the Settings screen can open that folder directly.
+Có thể chạy workflow [Build desktop installers](.github/workflows/desktop-build.yml) trên GitHub Actions để tạo bộ cài macOS và Windows.
 
-## Test The App
+</details>
 
-- Run unit and helper tests:
-  `npm test`
-- Run TypeScript contract checks:
-  `npm run typecheck`
-- Run unused-code checks:
-  `npm run lint`
-- Run smoke E2E checks for the main routes:
-  `npm run test:smoke`
-- After building the desktop renderer, run Electron with isolated temporary user data:
-  `npm run build:desktop:renderer && npm run test:electron-smoke`
+<details>
+<summary>Cấu hình đăng nhập, đồng bộ và lưu ảnh</summary>
 
-Generated `dist/`, `release/`, `node_modules/`, and Vite cache files are intentionally not committed. CI and desktop packaging always rebuild them from source with `npm ci`.
+**Supabase.** Với dự án mới, chạy [schema.sql](supabase/schema.sql), rồi chạy [accept_invitation_function.sql](supabase/accept_invitation_function.sql) trong SQL Editor. Bật nhà cung cấp Email trong phần Authentication. Nếu dùng đăng nhập bằng mã, cấu hình mẫu email để gửi mã OTP.
 
-The smoke suite opens the trips list, a seeded trip, settings, and an invalid trip route, then fails if the browser emits runtime errors.
+Đặt `VITE_SUPABASE_URL` và `VITE_SUPABASE_ANON_KEY` trong `.env.local` hoặc trong môi trường triển khai, rồi khởi động lại ứng dụng.
 
-## Build Desktop Installers
+**Cơ sở dữ liệu đang sử dụng.** Sao lưu trước khi cập nhật. Dùng các tệp migration phù hợp trong thư mục [supabase](supabase/) theo trạng thái cơ sở dữ liệu hiện tại. Dành `schema.sql` cho dự án mới.
 
-- Build a macOS installer on macOS:
-  `npm run dist:mac`
-- Build a Windows installer on Windows:
-  `npm run dist:win`
-- Build for the current OS with Electron Builder:
-  `npm run dist:desktop`
+**Cloudinary.** Để lưu ảnh trên Cloudinary, đặt `VITE_CLOUDINARY_CLOUD_NAME` và `VITE_CLOUDINARY_UPLOAD_PRESET`. Có thể đặt thêm `VITE_CLOUDINARY_FOLDER`. Khi bỏ qua cấu hình này, ứng dụng lưu ảnh đã nén trên thiết bị. Với cấu hình tải ảnh unsigned, thao tác xóa trong ứng dụng chỉ gỡ liên kết nếu chưa cấu hình dịch vụ xóa bằng `VITE_CLOUDINARY_DELETE_ENDPOINT`.
 
-Build output is written to:
-`release/`
+</details>
 
-For cross-platform installer generation, use the GitHub Actions workflow:
-`.github/workflows/desktop-build.yml`
+<details>
+<summary>Triển khai bản web</summary>
 
-It builds:
-- `.dmg` on `macos-latest`
-- Windows installer on `windows-latest`
+- **GitHub Pages.** Chọn **GitHub Actions** làm nguồn triển khai trong **Settings → Pages**. Workflow [Verify and deploy web](.github/workflows/static.yml) lấy đường dẫn gốc từ tên repo và chạy khi có thay đổi trên `main` hoặc `master`.
+- **Vercel.** Đặt `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` và `VITE_REQUIRE_AUTH=true` cho cả Production và Preview. Lệnh `npm run build:vercel` kiểm tra cơ sở dữ liệu ở chế độ chỉ đọc trước khi build.
 
-## Deploy to GitHub Pages
+</details>
 
-This repo includes a GitHub Actions workflow for GitHub Pages deployment.
+## Giấy phép
 
-1. Push the repository to GitHub.
-2. In GitHub, open `Settings -> Pages`.
-3. Set `Source` to `GitHub Actions`.
-4. Push to the `main` or `master` branch.
-
-The workflow will:
-- install dependencies with `npm ci`
-- build the app with the correct GitHub Pages base path
-- use `HashRouter` only for the GitHub Pages build, so refreshing sub-pages works
-
-If your default branch is not `main` or `master`, update the workflow branch trigger.
-
-## Deploy to Vercel
-
-Set these variables for both Production and Preview before deploying:
-
-- `VITE_SUPABASE_URL`
-- `VITE_SUPABASE_ANON_KEY`
-- `VITE_REQUIRE_AUTH=true`
-
-Vercel runs `npm run build:vercel`. The read-only preflight blocks promotion when required variables, historical membership support, entity links, or preference tables are missing. Database migrations remain a separate, explicit step and are never run by the frontend build.
-
-## License
-
-This project is licensed under the [Apache License 2.0](LICENSE).
+Mã nguồn được phát hành theo [Apache License 2.0](LICENSE).
