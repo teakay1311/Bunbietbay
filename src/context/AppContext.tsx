@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isBackendConfigured, backend } from '../lib/backend';
 import { deleteImageFromCloudinary } from '../lib/cloudinary';
 import { deleteOfflineMedia, loadPersistedState, loadRemoteCachedState, savePersistedState, saveRemoteCachedState } from '../utils/persistence';
 import { buildDuplicatedMembershipRoles, EMPTY_PERSISTED_STATE, normalizePersistedState, validateImportedSnapshot } from '../utils/appState';
 import { classifyRemoteWorkspaceError, type RemoteWorkspaceErrorCode } from '../utils/cloudSyncDecisions';
 import { useAuth } from './AuthContext';
+import { useRemoteRefresh } from '../hooks/useRemoteRefresh';
 import { INITIAL_PERSISTED_STATE } from '../constants/mockData';
 import { getTripPermissions } from '../domain/tripLogic';
 import { calculateTrips } from '../domain/calculateTrips';
@@ -240,23 +241,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const undoStackRef = useRef<Array<() => Promise<void>>>([]);
   const batchDepthRef = useRef(0);
 
-  const isRemoteMode = isSupabaseConfigured && Boolean(session);
+  const isRemoteMode = isBackendConfigured && Boolean(session);
 
   const remoteUnavailableRef = useRef(false);
   const hasLoadedRemoteRef = useRef(false);
   const loadedRemoteUserIdRef = useRef<string | null>(null);
+  const currentRemoteUserRef = useRef<string | undefined>(undefined);
+  const workspaceRequest = useRef(0);
+  currentRemoteUserRef.current = session?.user.id;
 
   const refreshWorkspace = useCallback(async () => {
-    if (!session || !supabase) {
+    if (!session || !backend) {
       return;
     }
+
+    const request = ++workspaceRequest.current;
+    const userId = session.user.id;
+    const isCurrent = () => request === workspaceRequest.current && currentRemoteUserRef.current === userId;
 
     setIsSyncing(true);
     if (!hasLoadedRemoteRef.current) {
       setWorkspaceStatus('loading-remote');
     }
     try {
-      const nextState = await fetchRemoteWorkspace(session.user.id, userEmail);
+      const nextState = await fetchRemoteWorkspace(userId, userEmail);
+      if (!isCurrent()) return;
       const storedPinnedTripIds = readRemotePinnedTripIds(session.user.id);
       const availableTripIds = new Set(nextState.trips.map((trip) => trip.id));
       const pinnedTripIds = storedPinnedTripIds.filter((tripId) => availableTripIds.has(tripId));
@@ -279,6 +288,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           : nextState.currentTripId,
       }));
     } catch (error) {
+      if (!isCurrent()) return;
       console.warn('Remote workspace fetch failed', error);
       const nextError = toWorkspaceError(error);
       remoteUnavailableRef.current = true;
@@ -288,7 +298,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setWorkspaceState(EMPTY_PERSISTED_STATE);
       }
     } finally {
-      setIsSyncing(false);
+      if (isCurrent()) setIsSyncing(false);
     }
   }, [session, userEmail]);
 
@@ -351,6 +361,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     loadedRemoteUserIdRef.current = null;
+    setIsSyncing(false);
     hasLoadedRemoteRef.current = false;
     remoteUnavailableRef.current = false;
     setWorkspaceError(null);
@@ -358,35 +369,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setWorkspaceState(guestWorkspaceRef.current);
   }, [isHydrated, isRemoteMode, refreshWorkspace, session?.user.id]);
 
-  useEffect(() => {
-    if (!isHydrated || !isRemoteMode || !supabase || !session) {
-      return;
-    }
-
-    const client = supabase;
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const channel = client
-      .channel('app_public_changes')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public' },
-        () => {
-          if (debounceTimer) clearTimeout(debounceTimer);
-          debounceTimer = setTimeout(() => {
-            void refreshWorkspace().catch((error) => {
-              console.error('Failed to auto-refresh remote workspace from realtime event', error);
-            });
-          }, 800);
-        }
-      )
-      .subscribe();
-
-    return () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      void client.removeChannel(channel);
-    };
-  }, [isHydrated, isRemoteMode, refreshWorkspace, session]);
+  useRemoteRefresh(isHydrated && isRemoteMode, refreshWorkspace);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -557,11 +540,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       activityLogs: [nextEntry, ...(currentState.activityLogs ?? [])].slice(0, 200),
     }));
 
-    if (!isRemoteMode || remoteUnavailableRef.current || !supabase) {
+    if (!isRemoteMode || remoteUnavailableRef.current || !backend) {
       return;
     }
 
-    void supabase.from('trip_activity_logs').insert({
+    void backend.from('trip_activity_logs').insert({
       id: nextEntry.id,
       trip_id: nextEntry.tripId,
       actor_id: nextEntry.actorId,
@@ -610,7 +593,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('trip_invitations').upsert({
+        await runSupabaseMutation(() => backend!.from('trip_invitations').upsert({
           trip_id: tripId,
           email: normalizedEmail,
           role: input.role,
@@ -647,7 +630,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       assertCanManageMembers(invitation.tripId);
 
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('trip_invitations').update({ status: 'revoked' }).eq('id', invitationId));
+        await runSupabaseMutation(() => backend!.from('trip_invitations').update({ status: 'revoked' }).eq('id', invitationId));
       });
 
       if (didRemoteMutate) {
@@ -671,7 +654,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         throw new Error('Không thể thay đổi vai trò owner của chuyến đi.');
       }
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('trip_memberships').update({ role }).eq('id', membershipId));
+        await runSupabaseMutation(() => backend!.from('trip_memberships').update({ role }).eq('id', membershipId));
       });
 
       if (didRemoteMutate) {
@@ -694,7 +677,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       const revokedAt = new Date().toISOString();
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('trip_memberships').update({ revoked_at: revokedAt }).eq('id', membershipId));
+        await runSupabaseMutation(() => backend!.from('trip_memberships').update({ revoked_at: revokedAt }).eq('id', membershipId));
       });
 
       if (didRemoteMutate) {
@@ -717,7 +700,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         : toFinitePositiveNumber(expense.originalAmount, 'Số tiền gốc');
       const normalizedRate = expense.exchangeRate == null ? 1 : toFinitePositiveNumber(expense.exchangeRate, 'Tỉ giá');
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('expenses').insert(toRemoteExpense(expense, {
+        await runSupabaseMutation(() => backend!.from('expenses').insert(toRemoteExpense(expense, {
           amount: normalizedAmount,
           originalAmount: normalizedOriginalAmount,
           exchangeRate: normalizedRate,
@@ -749,7 +732,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         : toFinitePositiveNumber(expense.originalAmount, 'Số tiền gốc');
       const normalizedRate = expense.exchangeRate == null ? (currentExpense.exchangeRate ?? 1) : toFinitePositiveNumber(expense.exchangeRate, 'Tỉ giá');
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('expenses').update(toRemoteExpenseUpdate({
+        await runSupabaseMutation(() => backend!.from('expenses').update(toRemoteExpenseUpdate({
           ...expense,
           amount: normalizedAmount,
           originalAmount: normalizedOriginalAmount,
@@ -774,14 +757,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       assertCanEditTripContent(currentExpense.tripId);
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('expenses').delete().eq('id', id));
+        await runSupabaseMutation(() => backend!.from('expenses').delete().eq('id', id));
       });
 
       if (didRemoteMutate) {
         logTripEvent({ tripId: currentExpense.tripId, action: 'deleted', entityType: 'expense', entityId: id, summary: `Xóa chi tiêu: ${currentExpense.title}` });
         undoStackRef.current.push(async () => {
           await mutateRemote(async () => {
-            await runSupabaseMutation(() => supabase!.from('expenses').insert(toRemoteExpense(currentExpense, {
+            await runSupabaseMutation(() => backend!.from('expenses').insert(toRemoteExpense(currentExpense, {
               currency: currentExpense.currency || 'VND',
               exchangeRate: currentExpense.exchangeRate || 1,
             })));
@@ -809,7 +792,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       assertTripEntityLinks(activity.tripId, undefined, activity.placeId);
       const normalizedActivity = { ...activity, durationMinutes: toIntegerInRange(activity.durationMinutes ?? 60, 'Thời lượng', 5, 1440), travelMinutesAfter: toIntegerInRange(activity.travelMinutesAfter ?? 0, 'Thời gian di chuyển', 0, 720) };
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('activities').insert(toRemoteActivity(normalizedActivity)));
+        await runSupabaseMutation(() => backend!.from('activities').insert(toRemoteActivity(normalizedActivity)));
       });
 
       if (didRemoteMutate) {
@@ -834,7 +817,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const normalizedActivity = { ...activity, ...(activity.durationMinutes === undefined ? {} : { durationMinutes: toIntegerInRange(activity.durationMinutes, 'Thời lượng', 5, 1440) }), ...(activity.travelMinutesAfter === undefined ? {} : { travelMinutesAfter: toIntegerInRange(activity.travelMinutesAfter, 'Thời gian di chuyển', 0, 720) }) };
 
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('activities').update(toRemoteActivityUpdate(normalizedActivity)).eq('id', id));
+        await runSupabaseMutation(() => backend!.from('activities').update(toRemoteActivityUpdate(normalizedActivity)).eq('id', id));
       });
 
       if (didRemoteMutate) {
@@ -855,14 +838,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       assertCanEditTripContent(currentActivity.tripId);
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('activities').delete().eq('id', id));
+        await runSupabaseMutation(() => backend!.from('activities').delete().eq('id', id));
       });
 
       if (didRemoteMutate) {
         logTripEvent({ tripId: currentActivity.tripId, action: 'deleted', entityType: 'activity', entityId: id, summary: `Xóa hoạt động: ${currentActivity.title}` });
         undoStackRef.current.push(async () => {
           await mutateRemote(async () => {
-            await runSupabaseMutation(() => supabase!.from('activities').insert(toRemoteActivity(currentActivity)));
+            await runSupabaseMutation(() => backend!.from('activities').insert(toRemoteActivity(currentActivity)));
           });
         });
         return;
@@ -888,7 +871,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (dateError) throw new Error(dateError);
       const normalizedBudget = toFinitePositiveNumber(trip.budget, 'Ngân sách');
       const didRemoteMutate = await mutateRemote(async () => {
-        const { data, error } = await supabase!.from('trips').insert(
+        const { data, error } = await backend!.from('trips').insert(
           toRemoteTrip(trip, session!.user.id, normalizedBudget),
         ).select('id').single();
 
@@ -897,13 +880,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
 
         try {
-          await runSupabaseMutation(() => supabase!.from('trip_memberships').insert({
+          await runSupabaseMutation(() => backend!.from('trip_memberships').insert({
             trip_id: data.id,
             user_id: session!.user.id,
             role: 'owner',
           }));
         } catch (membershipError) {
-          await supabase!.from('trips').delete().eq('id', data.id);
+          await backend!.from('trips').delete().eq('id', data.id);
           throw membershipError;
         }
       });
@@ -963,7 +946,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const newEndDate = shiftDate(trip.endDate, startOffsetDays);
 
       const didRemoteMutate = await mutateRemote(async () => {
-        const { data: newTrip, error: tripError } = await supabase!.from('trips').insert(toRemoteTrip({
+        const { data: newTrip, error: tripError } = await backend!.from('trips').insert(toRemoteTrip({
           ...trip,
           title: cloneTitle,
           startDate: newStartDate,
@@ -983,9 +966,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
               user_id: m.userId,
               role: m.role,
             }));
-            await runSupabaseMutation(() => supabase!.from('trip_memberships').insert(memData));
+            await runSupabaseMutation(() => backend!.from('trip_memberships').insert(memData));
           } else {
-            await runSupabaseMutation(() => supabase!.from('trip_memberships').insert({
+            await runSupabaseMutation(() => backend!.from('trip_memberships').insert({
               trip_id: newTrip.id,
               user_id: session!.user.id,
               role: 'owner',
@@ -1010,7 +993,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               duration_minutes: a.durationMinutes ?? 60,
               travel_minutes_after: a.travelMinutesAfter ?? 0,
             }));
-            await runSupabaseMutation(() => supabase!.from('activities').insert(actData));
+            await runSupabaseMutation(() => backend!.from('activities').insert(actData));
           }
 
           const packings = workspaceState.packingItems.filter(p => p.tripId === id);
@@ -1022,7 +1005,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               is_packed: false,
               assignee_id: p.assigneeId && duplicatedUserIds.has(p.assigneeId) ? p.assigneeId : null,
             }));
-            await runSupabaseMutation(() => supabase!.from('packing_items').insert(packData));
+            await runSupabaseMutation(() => backend!.from('packing_items').insert(packData));
           }
 
           const tasks = workspaceState.tasks.filter((task) => task.tripId === id && task.status !== 'done');
@@ -1040,10 +1023,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
               place_id: null,
               created_by: task.createdBy && duplicatedUserIds.has(task.createdBy) ? task.createdBy : session!.user.id,
             }));
-            await runSupabaseMutation(() => supabase!.from('trip_tasks').insert(taskData));
+            await runSupabaseMutation(() => backend!.from('trip_tasks').insert(taskData));
           }
         } catch (duplicationError) {
-          const { error: cleanupError } = await supabase!.from('trips').delete().eq('id', newTrip.id);
+          const { error: cleanupError } = await backend!.from('trips').delete().eq('id', newTrip.id);
           if (cleanupError) console.error('Failed to clean up incomplete duplicated trip', cleanupError);
           throw duplicationError;
         }
@@ -1117,7 +1100,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // delete in remote DB constraints CASCADE or we just delete it.
       const didRemoteMutate = await mutateRemote(async () => {
-        const { error } = await supabase!.from('trips').delete().eq('id', id);
+        const { error } = await backend!.from('trips').delete().eq('id', id);
         if (error) throw error;
       });
 
@@ -1162,10 +1145,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const remotePayload = toRemoteTripUpdate(trip, normalizedBudget);
       const didRemoteMutate = await mutateRemote(async () => {
         if (Object.keys(remotePayload).length > 0) {
-          await runSupabaseMutation(() => supabase!.from('trips').update(remotePayload).eq('id', id));
+          await runSupabaseMutation(() => backend!.from('trips').update(remotePayload).eq('id', id));
         }
         if ('categoryBudgets' in trip || 'exchangeRates' in trip) {
-          const { error } = await supabase!.from('trip_settings').upsert({
+          const { error } = await backend!.from('trip_settings').upsert({
             trip_id: id,
             category_budgets: trip.categoryBudgets ?? {},
             exchange_rates: trip.exchangeRates ?? {},
@@ -1194,7 +1177,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     updateTripReview: async (tripId, review) => {
       assertCanEditTripContent(tripId);
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('trips').update({ review }).eq('id', tripId));
+        await runSupabaseMutation(() => backend!.from('trips').update({ review }).eq('id', tripId));
       });
 
       if (didRemoteMutate) {
@@ -1209,7 +1192,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     addSavedPlace: async (place) => {
       assertCanEditTripContent(place.tripId);
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('saved_places').insert(toRemoteSavedPlace(place)));
+        await runSupabaseMutation(() => backend!.from('saved_places').insert(toRemoteSavedPlace(place)));
       });
 
       if (didRemoteMutate) {
@@ -1231,7 +1214,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       assertCanEditTripContent(currentPlace.tripId);
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('saved_places').update(toRemoteSavedPlaceUpdate(place)).eq('id', id));
+        await runSupabaseMutation(() => backend!.from('saved_places').update(toRemoteSavedPlaceUpdate(place)).eq('id', id));
       });
 
       if (didRemoteMutate) {
@@ -1250,13 +1233,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       assertCanEditTripContent(currentPlace.tripId);
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('saved_places').delete().eq('id', id));
+        await runSupabaseMutation(() => backend!.from('saved_places').delete().eq('id', id));
       });
 
       if (didRemoteMutate) {
         undoStackRef.current.push(async () => {
           await mutateRemote(async () => {
-            await runSupabaseMutation(() => supabase!.from('saved_places').insert(toRemoteSavedPlace(currentPlace)));
+            await runSupabaseMutation(() => backend!.from('saved_places').insert(toRemoteSavedPlace(currentPlace)));
           });
         });
         return;
@@ -1284,7 +1267,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       const didRemoteMutate = await mutateRemote(async () => {
-        const { error } = await supabase!.rpc('add_library_place_to_trip', {
+        const { error } = await backend!.rpc('add_library_place_to_trip', {
           p_notebook_place_id: notebookPlaceId,
           p_trip_id: tripId,
           p_create_activity: createActivity,
@@ -1329,7 +1312,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     addPackingItem: async (item) => {
       assertCanEditTripContent(item.tripId);
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('packing_items').insert(toRemotePackingItem(item)));
+        await runSupabaseMutation(() => backend!.from('packing_items').insert(toRemotePackingItem(item)));
       });
 
       if (didRemoteMutate) {
@@ -1351,7 +1334,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       assertCanEditTripContent(currentItem.tripId);
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('packing_items').update(toRemotePackingItemUpdate(item)).eq('id', id));
+        await runSupabaseMutation(() => backend!.from('packing_items').update(toRemotePackingItemUpdate(item)).eq('id', id));
       });
 
       if (didRemoteMutate) {
@@ -1377,7 +1360,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const newIsPacked = !currentItem.isPacked;
 
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('packing_items').update(toRemotePackingItemUpdate({ isPacked: newIsPacked })).eq('id', id));
+        await runSupabaseMutation(() => backend!.from('packing_items').update(toRemotePackingItemUpdate({ isPacked: newIsPacked })).eq('id', id));
       });
 
       if (didRemoteMutate) {
@@ -1396,13 +1379,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       assertCanEditTripContent(currentItem.tripId);
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('packing_items').delete().eq('id', id));
+        await runSupabaseMutation(() => backend!.from('packing_items').delete().eq('id', id));
       });
 
       if (didRemoteMutate) {
         undoStackRef.current.push(async () => {
           await mutateRemote(async () => {
-            await runSupabaseMutation(() => supabase!.from('packing_items').insert(toRemotePackingItem(currentItem)));
+            await runSupabaseMutation(() => backend!.from('packing_items').insert(toRemotePackingItem(currentItem)));
           });
         });
         return;
@@ -1426,7 +1409,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         assertTripEntityLinks(photo.tripId, photo.activityId, photo.placeId);
       });
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('photos').insert(photos.map(toRemotePhoto)));
+        await runSupabaseMutation(() => backend!.from('photos').insert(photos.map(toRemotePhoto)));
       });
 
       if (didRemoteMutate) {
@@ -1459,7 +1442,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const didRemoteMutate = await mutateRemote(async () => {
         const payload = toRemotePhotoUpdate(photo);
         if (Object.keys(payload).length === 0) return;
-        await runSupabaseMutation(() => supabase!.from('photos').update(payload).eq('id', id));
+        await runSupabaseMutation(() => backend!.from('photos').update(payload).eq('id', id));
       });
 
       if (didRemoteMutate) {
@@ -1487,14 +1470,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       assertCanEditTripContent(currentPhoto.tripId);
       const didRemoteMutate = await mutateRemote(async () => {
-        await runSupabaseMutation(() => supabase!.from('photos').delete().eq('id', id));
+        await runSupabaseMutation(() => backend!.from('photos').delete().eq('id', id));
       });
 
       if (didRemoteMutate) {
         if (currentPhoto.provider !== 'cloudinary') {
           undoStackRef.current.push(async () => {
             await mutateRemote(async () => {
-              await runSupabaseMutation(() => supabase!.from('photos').insert(toRemotePhoto(currentPhoto)));
+              await runSupabaseMutation(() => backend!.from('photos').insert(toRemotePhoto(currentPhoto)));
             });
           });
         }

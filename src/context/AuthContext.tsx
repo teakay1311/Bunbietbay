@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Session } from '@supabase/supabase-js';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isBackendConfigured, backend, neonAuth, type BackendSession } from '../lib/backend';
 import type { UserProfile } from '../domain/models';
 import { ensureProfile, fetchInvitations, type PendingInvitation } from '../data/authService';
 import { buildDefaultAvatar, getDefaultDisplayName } from '../domain/profileDefaults';
+import { useRemoteRefresh } from '../hooks/useRemoteRefresh';
 
 export type { UserProfile } from '../domain/models';
 export type { PendingInvitation } from '../data/authService';
@@ -14,7 +14,7 @@ type AuthContextType = {
   isAuthLoading: boolean;
   isPasswordRecovery: boolean;
   isCodeSent: boolean;
-  session: Session | null;
+  session: BackendSession | null;
   userEmail: string | null;
   profile: UserProfile | null;
   pendingInvitations: PendingInvitation[];
@@ -28,7 +28,8 @@ type AuthContextType = {
   sendPasswordReset: (email: string) => Promise<void>;
   cancelPasswordRecovery: () => Promise<void>;
   signOut: () => Promise<void>;
-  updatePassword: (password: string) => Promise<void>;
+  resetPassword: (password: string) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   updateMyProfile: (updates: Partial<UserProfile>) => Promise<void>;
   acceptInvitation: (invitationId: string) => Promise<void>;
   declineInvitation: (invitationId: string) => Promise<void>;
@@ -36,30 +37,11 @@ type AuthContextType = {
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-const PASSWORD_RECOVERY_STORAGE_KEY = 'bunbietbay-password-recovery-user-id';
+const AUTH_SITE_URL = import.meta.env.VITE_AUTH_SITE_URL;
 
-function hasPasswordRecoveryInUrl() {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-
-  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-  const queryParams = new URLSearchParams(window.location.search);
-  return hashParams.get('type') === 'recovery' || queryParams.get('type') === 'recovery';
-}
-
-function readPasswordRecoveryUserId() {
-  return typeof window === 'undefined' ? null : window.localStorage.getItem(PASSWORD_RECOVERY_STORAGE_KEY);
-}
-
-function storePasswordRecoveryUserId(userId: string) {
-  window.localStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, userId);
-}
-
-function clearPasswordRecoveryMarker() {
-  if (typeof window !== 'undefined') {
-    window.localStorage.removeItem(PASSWORD_RECOVERY_STORAGE_KEY);
-  }
+function readPasswordResetToken() {
+  if (window.location.pathname !== '/reset-password') return null;
+  return new URLSearchParams(window.location.search).get('token');
 }
 
 function isLocalHost() {
@@ -71,27 +53,24 @@ function isLocalHost() {
 }
 
 function getAuthRedirectUrl(path: string) {
-  if (typeof window === 'undefined' || window.location.origin === 'null') {
-    return undefined;
-  }
-
-  return new URL(path, window.location.origin).toString();
+  const origin = window.location.origin === 'null' ? AUTH_SITE_URL : window.location.origin;
+  return origin ? new URL(path, origin).toString() : undefined;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const recoveryFromUrlRef = useRef(hasPasswordRecoveryInUrl());
-  const [session, setSession] = useState<Session | null>(null);
+  const [resetToken, setResetToken] = useState(readPasswordResetToken);
+  const [session, setSession] = useState<BackendSession | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [pendingInvitations, setPendingInvitations] = useState<PendingInvitation[]>([]);
+  const previousInvitations = useRef<{ userId: string; ids: Set<string> } | null>(null);
+  const sessionRequest = useRef(0);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
-  const [isPasswordRecovery, setIsPasswordRecovery] = useState(
-    () => recoveryFromUrlRef.current || Boolean(readPasswordRecoveryUserId()),
-  );
+  const isPasswordRecovery = Boolean(resetToken);
   const [isCodeSent, setIsCodeSent] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  const isConfigured = isSupabaseConfigured;
+  const isConfigured = isBackendConfigured;
   const authModeOverride = import.meta.env.VITE_REQUIRE_AUTH?.toLowerCase();
   const requiresAuth = useMemo(() => {
     if (authModeOverride === 'true') {
@@ -130,7 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       const isTableMissing = errorMessage.includes('schema cache') || errorMessage.includes('does not exist') || errorMessage.includes('relation');
       if (isTableMissing) {
-        console.warn('Supabase profile tables chưa sẵn sàng, dùng profile local.', error);
+        console.warn('Bảng hồ sơ Neon chưa sẵn sàng.', error);
         const email = session.user.email?.toLowerCase() ?? '';
         setProfile({
           id: session.user.id,
@@ -150,76 +129,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthNotice(null);
   }, []);
 
+  const adoptSession = useCallback(async (authSession: BackendSession | null) => {
+    const request = ++sessionRequest.current;
+    try {
+      if (!backend || !authSession) {
+        setSession(null);
+        return;
+      }
+      const { data, error } = await backend.rpc('get_my_app_identity').maybeSingle();
+      if (error) throw error;
+      if (request !== sessionRequest.current) return;
+      const identity = data as { id?: string; email?: string } | null;
+      if (!identity?.id || !identity.email) {
+        setSession(null);
+        setAuthError('Hãy xác minh email hoặc liên hệ người quản lý để khôi phục tài khoản.');
+        return;
+      }
+      const user = { ...authSession.user, id: identity.id, email: identity.email };
+      setSession((existing) => existing?.user.id === user.id && existing.user.email === user.email
+        ? existing
+        : { ...authSession, user });
+      setIsCodeSent(false);
+    } catch {
+      if (request === sessionRequest.current) {
+        setSession(null);
+        setAuthError('Không thể kiểm tra danh tính tài khoản. Hãy thử lại.');
+      }
+    } finally {
+      if (request === sessionRequest.current) setIsAuthLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    if (!supabase) {
-      recoveryFromUrlRef.current = false;
-      clearPasswordRecoveryMarker();
-      setIsPasswordRecovery(false);
+    if (!backend) {
+      setResetToken(null);
       setIsAuthLoading(false);
       return;
     }
 
-    let isMounted = true;
-
-    void supabase.auth.getSession().then(({ data, error }) => {
-      if (error) {
-        console.error('Failed to restore Supabase session', error);
-      }
-
-      if (!isMounted) {
-        return;
-      }
-
-      const nextSession = data.session ?? null;
-      const storedRecoveryUserId = readPasswordRecoveryUserId();
-      const shouldResumeRecovery = Boolean(nextSession) && (
-        recoveryFromUrlRef.current || storedRecoveryUserId === nextSession?.user.id
-      );
-
-      if (shouldResumeRecovery && nextSession) {
-        storePasswordRecoveryUserId(nextSession.user.id);
-        setIsPasswordRecovery(true);
-      } else {
-        clearPasswordRecoveryMarker();
-        setIsPasswordRecovery(false);
-      }
-
-      setSession(nextSession);
-      setIsAuthLoading(false);
-    });
-
-    const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
-      if (event === 'PASSWORD_RECOVERY' && nextSession) {
-        recoveryFromUrlRef.current = true;
-        storePasswordRecoveryUserId(nextSession.user.id);
-        setIsPasswordRecovery(true);
-      } else if (event === 'SIGNED_OUT' || !nextSession) {
-        recoveryFromUrlRef.current = false;
-        clearPasswordRecoveryMarker();
-        setIsPasswordRecovery(false);
-      } else {
-        const storedRecoveryUserId = readPasswordRecoveryUserId();
-        if (storedRecoveryUserId && storedRecoveryUserId !== nextSession.user.id) {
-          recoveryFromUrlRef.current = false;
-          clearPasswordRecoveryMarker();
-          setIsPasswordRecovery(false);
-        } else if (storedRecoveryUserId === nextSession.user.id) {
-          setIsPasswordRecovery(true);
-        }
-      }
-
-      setSession(nextSession);
-      setIsCodeSent(false);
-      setAuthError(null);
-      setAuthNotice(null);
-      setIsAuthLoading(false);
+    let mounted = true;
+    const { data } = backend.auth.onAuthStateChange((_event, nextSession) => {
+      if (mounted) void adoptSession(nextSession);
     });
 
     return () => {
-      isMounted = false;
+      mounted = false;
+      sessionRequest.current += 1;
       data.subscription.unsubscribe();
     };
-  }, []);
+  }, [adoptSession]);
 
   useEffect(() => {
     if (!session || isPasswordRecovery) {
@@ -233,37 +191,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthError('Không thể tải hồ sơ tài khoản.');
     });
 
-    if (!supabase || !session.user?.email) return;
-
-    const client = supabase;
-    let isSubscribed = true;
-    const channel = client
-      .channel('public:trip_invitations:authContext')
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'trip_invitations',
-          filter: `email=eq.${session.user.email.toLowerCase()}`,
-        },
-        () => {
-          if (!isSubscribed) return;
-          void refreshAuthData().catch((error) => {
-            console.error('Failed to refresh auth data from realtime event', error);
-          });
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('new_trip_invitation_event'));
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      isSubscribed = false;
-      void client.removeChannel(channel);
-    };
   }, [isPasswordRecovery, refreshAuthData, session]);
+
+  const refreshInvitations = useCallback(async () => {
+    if (!session?.user.email || isPasswordRecovery) return;
+
+    const invitations = await fetchInvitations(session.user.email);
+    const previous = previousInvitations.current;
+    if (previous?.userId !== session.user.id) return;
+
+    if (invitations.some((invitation) => !previous.ids.has(invitation.id))) {
+      window.dispatchEvent(new CustomEvent('new_trip_invitation_event'));
+    }
+    previousInvitations.current = { userId: session.user.id, ids: new Set(invitations.map(({ id }) => id)) };
+    setPendingInvitations(invitations);
+  }, [isPasswordRecovery, session?.user.email, session?.user.id]);
+
+  useEffect(() => {
+    previousInvitations.current = session && !isPasswordRecovery
+      ? { userId: session.user.id, ids: new Set(pendingInvitations.map(({ id }) => id)) }
+      : null;
+  }, [isPasswordRecovery, pendingInvitations, session]);
+
+  useRemoteRefresh(Boolean(session?.user.email) && !isPasswordRecovery, refreshInvitations);
 
   const contextValue = useMemo<AuthContextType>(() => ({
     isConfigured,
@@ -279,12 +229,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     authNotice,
     clearAuthFeedback,
     signInWithPassword: async (email: string, password: string) => {
-      if (!supabase) {
-        throw new Error('Supabase chưa được cấu hình');
+      if (!backend) {
+        throw new Error('Chưa cấu hình kết nối Neon');
       }
 
       const normalizedEmail = email.trim().toLowerCase();
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await backend.auth.signInWithPassword({
         email: normalizedEmail,
         password,
       });
@@ -298,14 +248,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthError(null);
       setAuthNotice(null);
       setIsCodeSent(false);
+      await adoptSession(data.session);
     },
     signUpWithPassword: async (email: string, password: string) => {
-      if (!supabase) {
-        throw new Error('Supabase chưa được cấu hình');
+      if (!backend) {
+        throw new Error('Chưa cấu hình kết nối Neon');
       }
 
       const normalizedEmail = email.trim().toLowerCase();
-      const { data, error } = await supabase.auth.signUp({
+      const { data, error } = await backend.auth.signUp({
         email: normalizedEmail,
         password,
         options: {
@@ -324,16 +275,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthNotice(
         data.session
           ? 'Tài khoản đã được tạo và bạn đã được đăng nhập.'
-          : 'Tài khoản đã được tạo. Hãy mở liên kết xác nhận email để kích hoạt tài khoản và quay lại ứng dụng.',
+          : 'Tài khoản đã được tạo. Hãy chọn đăng nhập bằng OTP để xác minh email.',
       );
+      if (data.session) await adoptSession(data.session);
     },
     sendLoginCode: async (email: string) => {
-      if (!supabase) {
-        throw new Error('Supabase chưa được cấu hình');
+      if (!backend) {
+        throw new Error('Chưa cấu hình kết nối Neon');
       }
 
       const normalizedEmail = email.trim().toLowerCase();
-      const { error } = await supabase.auth.signInWithOtp({
+      const { error } = await backend.auth.signInWithOtp({
         email: normalizedEmail,
         options: {
           shouldCreateUser: true,
@@ -352,11 +304,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIsCodeSent(true);
     },
     verifyLoginCode: async (email: string, token: string) => {
-      if (!supabase) {
-        throw new Error('Supabase chưa được cấu hình');
+      if (!backend) {
+        throw new Error('Chưa cấu hình kết nối Neon');
       }
 
-      const { error } = await supabase.auth.verifyOtp({
+      const { data, error } = await backend.auth.verifyOtp({
         email: email.trim().toLowerCase(),
         token: token.trim(),
         type: 'email',
@@ -371,15 +323,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthError(null);
       setAuthNotice(null);
       setIsCodeSent(false);
+      await adoptSession(data.session);
     },
     sendPasswordReset: async (email: string) => {
-      if (!supabase) {
-        throw new Error('Supabase chưa được cấu hình');
+      if (!backend) {
+        throw new Error('Chưa cấu hình kết nối Neon');
       }
 
       const normalizedEmail = email.trim().toLowerCase();
       const redirectTo = getAuthRedirectUrl('/reset-password');
-      const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+      const { error } = await backend.auth.resetPasswordForEmail(normalizedEmail, {
         redirectTo,
       });
 
@@ -393,69 +346,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthNotice('Email đặt lại mật khẩu đã được gửi. Hãy mở liên kết để quay lại ứng dụng và đặt mật khẩu mới.');
     },
     cancelPasswordRecovery: async () => {
-      if (!supabase) {
-        clearPasswordRecoveryMarker();
-        setIsPasswordRecovery(false);
-        return;
-      }
-
-      const { error } = await supabase.auth.signOut({ scope: 'local' });
-      if (error) {
-        setAuthError('Không thể hủy phiên khôi phục mật khẩu.');
-        throw error;
-      }
-
-      recoveryFromUrlRef.current = false;
-      clearPasswordRecoveryMarker();
-      setIsPasswordRecovery(false);
-      setSession(null);
-      setProfile(null);
-      setPendingInvitations([]);
+      setResetToken(null);
       setAuthError(null);
       setAuthNotice(null);
     },
     signOut: async () => {
-      if (!supabase) {
-        return;
-      }
+      if (!backend) return;
 
-      const { error } = await supabase.auth.signOut({ scope: 'global' });
+      const { error } = await backend.auth.signOut();
       if (error) {
         setAuthError('Không thể đăng xuất tài khoản.');
         throw error;
       }
 
-      recoveryFromUrlRef.current = false;
-      clearPasswordRecoveryMarker();
-      setIsPasswordRecovery(false);
-      setSession(null);
+      setResetToken(null);
+      await adoptSession(null);
       setProfile(null);
       setPendingInvitations([]);
       setIsCodeSent(false);
       setAuthError(null);
       setAuthNotice(null);
     },
-    updatePassword: async (password: string) => {
-      if (!supabase || !session) {
-        return;
-      }
+    resetPassword: async (password: string) => {
+      if (!neonAuth || !resetToken) throw new Error('Liên kết đặt lại mật khẩu không hợp lệ.');
 
-      const { error } = await supabase.auth.updateUser({ password });
+      const { error } = await neonAuth.resetPassword({ newPassword: password, token: resetToken });
       if (error) {
         setAuthNotice(null);
-        setAuthError('Không thể cập nhật mật khẩu.');
+        setAuthError('Không thể cập nhật mật khẩu. Kiểm tra mật khẩu hoặc yêu cầu liên kết mới.');
         throw error;
       }
 
+      await adoptSession(null);
+      setResetToken(null);
       setAuthError(null);
       setAuthNotice('Mật khẩu đã được cập nhật.');
     },
+    changePassword: async (currentPassword: string, newPassword: string) => {
+      if (!neonAuth || !session) throw new Error('Hãy đăng nhập để đổi mật khẩu.');
+
+      const { error } = await neonAuth.changePassword({ currentPassword, newPassword });
+      if (error) throw new Error('Không thể đổi mật khẩu. Hãy kiểm tra mật khẩu hiện tại hoặc chọn Quên mật khẩu.');
+    },
     updateMyProfile: async (updates: Partial<UserProfile>) => {
-      if (!supabase || !session) {
+      if (!backend || !session) {
         return;
       }
 
-      const { error } = await supabase
+      const { error } = await backend
         .from('profiles')
         .update({
           display_name: updates.displayName,
@@ -477,7 +415,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await refreshAuthData();
     },
     acceptInvitation: async (invitationId: string) => {
-      if (!supabase || !session) {
+      if (!backend || !session) {
         return;
       }
 
@@ -486,7 +424,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const { error } = await supabase.rpc('accept_trip_invitation', {
+      const { error } = await backend.rpc('accept_trip_invitation', {
         target_invitation_id: invitation.id,
       });
       if (error) {
@@ -500,11 +438,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await refreshAuthData();
     },
     declineInvitation: async (invitationId: string) => {
-      if (!supabase) {
+      if (!backend) {
         return;
       }
 
-      const { error } = await supabase
+      const { error } = await backend
         .from('trip_invitations')
         .update({
           status: 'declined',
@@ -522,7 +460,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await refreshAuthData();
     },
     refreshAuthData,
-  }), [authError, authNotice, clearAuthFeedback, isAuthLoading, isCodeSent, isConfigured, isPasswordRecovery, pendingInvitations, profile, refreshAuthData, requiresAuth, session]);
+  }), [adoptSession, resetToken, authError, authNotice, clearAuthFeedback, isAuthLoading, isCodeSent, isConfigured, isPasswordRecovery, pendingInvitations, profile, refreshAuthData, requiresAuth, session]);
 
   return (
     <AuthContext.Provider value={contextValue}>

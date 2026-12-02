@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from './AuthContext';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isBackendConfigured, backend } from '../lib/backend';
 import type { AppBackgroundPreference, TripNotificationPreferences, UserPreferences } from '../domain/models';
 import { resolveTripReminders } from '../domain/notificationPreferences';
+import { ensureProfile } from '../data/authService';
 import { mapRemoteTripPreferences, mapRemoteUserPreferences, normalizeAppBackgroundPreference, readStoredAppBackground, readStoredTripPreferences, toRemoteTripPreferences, toRemoteUserPreferences } from '../data/preferencesService';
 
 type ThemeMode = 'light' | 'dark' | 'system';
@@ -268,13 +269,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [isPrivacyMode]);
 
   useEffect(() => {
-    if (!session || !supabase || !isSupabaseConfigured) {
+    if (!session || !backend || !isBackendConfigured) {
       didLoadRemotePreferences.current = false;
       lastSyncedPreferencesRef.current = null;
       return;
     }
 
-    const client = supabase;
+    const client = backend;
     let cancelled = false;
     didLoadRemotePreferences.current = false;
     lastSyncedPreferencesRef.current = null;
@@ -284,7 +285,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     void Promise.all([
       client.from('user_preferences').select('*').eq('user_id', session.user.id).maybeSingle(),
       client.from('trip_notification_preferences').select('*').eq('user_id', session.user.id),
-    ]).then(([userResponse, tripResponse]) => {
+    ]).then(async ([userResponse, tripResponse]) => {
       if (cancelled) return;
       if (userResponse.error || tripResponse.error) {
         const error = userResponse.error ?? tripResponse.error;
@@ -292,8 +293,22 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setPreferencesSyncError(isSchemaError ? 'Phiên bản cơ sở dữ liệu chưa hỗ trợ đồng bộ tùy chỉnh.' : error?.message ?? 'Không thể tải tùy chỉnh cloud.');
         return;
       }
-      if (userResponse.data) {
-        const remotePreferences = mapRemoteUserPreferences(userResponse.data, THEME_PRESETS[0].id);
+      let storedPreferences = userResponse.data;
+      if (!storedPreferences) {
+        await ensureProfile(session);
+        if (cancelled) return;
+        const { error } = await client.from('user_preferences').upsert(
+          toRemoteUserPreferences(session.user.id, preferences),
+          { onConflict: 'user_id', ignoreDuplicates: true },
+        );
+        if (error) throw error;
+        const response = await client.from('user_preferences').select('*').eq('user_id', session.user.id).maybeSingle();
+        if (response.error) throw response.error;
+        storedPreferences = response.data;
+      }
+      if (cancelled) return;
+      if (storedPreferences) {
+        const remotePreferences = mapRemoteUserPreferences(storedPreferences, THEME_PRESETS[0].id);
         lastSyncedPreferencesRef.current = remotePreferences;
         setThemeMode(remotePreferences.themeMode);
         setThemePresetId(remotePreferences.themePresetId);
@@ -303,12 +318,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setRemindersEnabled(remotePreferences.remindersEnabled);
         setReminderLeadMinutes(remotePreferences.activityLeadMinutes);
         setTripStartLeadMinutes(remotePreferences.tripStartLeadMinutes);
-      } else {
-        void client.from('user_preferences').insert(toRemoteUserPreferences(session.user.id, preferences))
-          .then(({ error }) => { if (!error) lastSyncedPreferencesRef.current = preferences; });
       }
       setTripNotificationPreferencesState(mapRemoteTripPreferences(tripResponse.data ?? []));
       didLoadRemotePreferences.current = true;
+    }).catch(() => {
+      if (!cancelled) setPreferencesSyncError('Không thể khởi tạo tùy chỉnh cloud.');
     }).finally(() => {
       if (!cancelled) setIsPreferencesSyncing(false);
     });
@@ -323,8 +337,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [session?.user.id, tripNotificationPreferences]);
 
   useEffect(() => {
-    if (!session || !supabase || !didLoadRemotePreferences.current) return;
-    const client = supabase;
+    if (!session || !backend || !didLoadRemotePreferences.current) return;
+    const client = backend;
+    const lastSynced = lastSyncedPreferencesRef.current;
+    if (lastSynced &&
+      JSON.stringify(toRemoteUserPreferences(session.user.id, preferences)) ===
+      JSON.stringify(toRemoteUserPreferences(session.user.id, { ...lastSynced, updatedAt: undefined }))) return;
     const payload = toRemoteUserPreferences(session.user.id, { ...preferences, updatedAt: new Date().toISOString() });
     const timeout = window.setTimeout(() => {
       setIsPreferencesSyncing(true);
@@ -359,10 +377,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const setAppBackground = useCallback(async (nextBackground: AppBackgroundPreference) => {
     const normalized = normalizeAppBackgroundPreference(nextBackground);
     const nextPreferences: UserPreferences = { ...preferences, appBackground: normalized, updatedAt: new Date().toISOString() };
-    if (session && supabase && didLoadRemotePreferences.current) {
+    if (session && backend && didLoadRemotePreferences.current) {
       setIsPreferencesSyncing(true);
       try {
-        const { error } = await supabase.from('user_preferences').upsert(toRemoteUserPreferences(session.user.id, nextPreferences), { onConflict: 'user_id' });
+        const { error } = await backend.from('user_preferences').upsert(toRemoteUserPreferences(session.user.id, nextPreferences), { onConflict: 'user_id' });
         if (error) throw error;
         lastSyncedPreferencesRef.current = nextPreferences;
         setPreferencesSyncError(null);
@@ -386,8 +404,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     const previous = tripNotificationPreferences[tripId];
     const next: TripNotificationPreferences = { tripId, userId, ...preferences, updatedAt: new Date().toISOString() };
     setTripNotificationPreferencesState((current) => ({ ...current, [tripId]: next }));
-    if (!session || !supabase) return;
-    const { error } = await supabase.from('trip_notification_preferences').upsert(toRemoteTripPreferences(next), { onConflict: 'trip_id,user_id' });
+    if (!session || !backend) return;
+    const { error } = await backend.from('trip_notification_preferences').upsert(toRemoteTripPreferences(next), { onConflict: 'trip_id,user_id' });
     if (error) {
       setTripNotificationPreferencesState((current) => {
         const restored = { ...current };

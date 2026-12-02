@@ -23,7 +23,7 @@ Bunbietbay Trips giúp bạn lên lịch đi chơi, theo dõi ngân sách và ch
 - **Lên lịch trình.** Sắp xếp từng ngày, ghi giờ bay, lưu thông tin đặt chỗ và đánh dấu hoạt động đã hoàn thành.
 - **Theo dõi ngân sách và chia tiền.** Ghi ai đã trả và ai cùng chia khoản đó. Ứng dụng tính số tiền mỗi người cần trả hoặc nhận lại.
 - **Chuẩn bị trước khi đi.** Lưu quán ăn, khách sạn và điểm tham quan vào sổ tay. Dùng danh sách hành lý để đánh dấu đồ đã chuẩn bị.
-- **Lên kế hoạch cùng bạn bè.** Mời qua email, cấp quyền xem hoặc sửa, phân công việc và tạo bình chọn. Các tính năng cộng tác trực tuyến dùng Supabase.
+- **Lên kế hoạch cùng bạn bè.** Mời qua email, cấp quyền xem hoặc sửa, phân công việc và tạo bình chọn.
 - **Lưu kỷ niệm.** Thêm ảnh và viết nhật ký theo chuyến đi hoặc theo từng hoạt động.
 
 ## Cài đặt và bắt đầu
@@ -32,7 +32,7 @@ Bunbietbay Trips giúp bạn lên lịch đi chơi, theo dõi ngân sách và ch
 2. Mở mục **Chuyến đi** và tạo chuyến mới với điểm đến, ngày đi và ngân sách dự kiến.
 3. Thêm lịch trình, địa điểm và hành lý trước khi đi. Trong chuyến đi, ghi lại khoản chi, ảnh và nhật ký.
 
-Bản chạy trên máy tính có chế độ lưu dữ liệu trên thiết bị. Khi cấu hình Supabase và đăng nhập, bạn có thể đồng bộ giữa các thiết bị và cộng tác theo quyền được cấp.
+Bản chạy trên máy tính có chế độ lưu dữ liệu trên thiết bị. Khi đăng nhập, bạn có thể đồng bộ giữa các thiết bị và cộng tác theo quyền được cấp.
 
 ## Chạy từ mã nguồn
 
@@ -62,11 +62,11 @@ Có thể chạy workflow [Build desktop installers](.github/workflows/desktop-b
 <details>
 <summary>Cấu hình đăng nhập, đồng bộ và lưu ảnh</summary>
 
-**Supabase.** Với dự án mới, chạy [schema.sql](supabase/schema.sql), rồi chạy [accept_invitation_function.sql](supabase/accept_invitation_function.sql) trong SQL Editor. Bật nhà cung cấp Email trong phần Authentication. Nếu dùng đăng nhập bằng mã, cấu hình mẫu email để gửi mã OTP.
+**Neon.** Đăng nhập dùng Neon Auth. Dữ liệu dùng Neon Data API với quyền truy cập theo từng chuyến đi. Với cơ sở dữ liệu mới, bật hai dịch vụ trên cùng cơ sở dữ liệu, rồi tạo schema ứng dụng bằng `node scripts/neon-schema.mjs` và chạy SQL sinh ra. Dùng riêng một dự án thử cho staging.
 
-Đặt `VITE_SUPABASE_URL` và `VITE_SUPABASE_ANON_KEY` trong `.env.local` hoặc trong môi trường triển khai, rồi khởi động lại ứng dụng.
+Đặt `VITE_NEON_AUTH_URL`, `VITE_NEON_DATA_API_URL` và `VITE_AUTH_SITE_URL` trong `.env.local` hoặc môi trường build. Biến cuối là địa chỉ web dùng trong liên kết đặt lại mật khẩu từ bản cài. Thêm địa chỉ web vào danh sách tên miền tin cậy của Neon Auth. Bật xác minh email và thu hồi phiên khi đặt lại mật khẩu.
 
-**Cơ sở dữ liệu đang sử dụng.** Sao lưu trước khi cập nhật. Dùng các tệp migration phù hợp trong thư mục [supabase](supabase/) theo trạng thái cơ sở dữ liệu hiện tại. Dành `schema.sql` cho dự án mới.
+Nếu tài khoản được chuyển từ hệ thống cũ, chọn **Quên mật khẩu** bằng email đã dùng trước đây để đặt mật khẩu mới một lần. Sau đó bạn có thể dùng mật khẩu mới trên web và bản cài.
 
 **Cloudinary.** Để lưu ảnh trên Cloudinary, đặt `VITE_CLOUDINARY_CLOUD_NAME` và `VITE_CLOUDINARY_UPLOAD_PRESET`. Có thể đặt thêm `VITE_CLOUDINARY_FOLDER`. Khi bỏ qua cấu hình này, ứng dụng lưu ảnh đã nén trên thiết bị. Với cấu hình tải ảnh unsigned, thao tác xóa trong ứng dụng chỉ gỡ liên kết nếu chưa cấu hình dịch vụ xóa bằng `VITE_CLOUDINARY_DELETE_ENDPOINT`.
 
@@ -75,8 +75,9 @@ Có thể chạy workflow [Build desktop installers](.github/workflows/desktop-b
 <details>
 <summary>Triển khai bản web</summary>
 
-- **GitHub Pages.** Chọn **GitHub Actions** làm nguồn triển khai trong **Settings → Pages**. Workflow [Verify and deploy web](.github/workflows/static.yml) lấy đường dẫn gốc từ tên repo và chạy khi có thay đổi trên `main` hoặc `master`.
-- **Vercel.** Đặt `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` và `VITE_REQUIRE_AUTH=true` cho cả Production và Preview. Lệnh `npm run build:vercel` kiểm tra cơ sở dữ liệu ở chế độ chỉ đọc trước khi build.
+- Chạy `npm run deploy:staging` với biến môi trường Neon của staging.
+- Chạy `npm run deploy` với biến môi trường Neon của production. Wrangler cần quyền triển khai Worker trong tài khoản Cloudflare.
+- Với bộ cài chính thức trên GitHub Actions, đặt ba biến Neon và địa chỉ web trong GitHub Environment `production` trước khi chạy workflow tạo bộ cài.
 
 </details>
 

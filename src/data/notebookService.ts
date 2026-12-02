@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase';
+import { backend } from '../lib/backend';
 import type { PendingNotebookInvitation } from '../domain/models';
 import { mapNotebookInvitations } from './notebookMappers';
 
@@ -13,9 +13,9 @@ export function isMissingSupabaseObject(error: unknown) {
 }
 
 export async function fetchNotebookInvitations(email: string | null): Promise<PendingNotebookInvitation[]> {
-  if (!supabase || !email) return [];
+  if (!backend || !email) return [];
 
-  const { data, error } = await supabase
+  const { data, error } = await backend
     .from('notebook_invitations')
     .select(`id, notebook_id, email, role, status, created_at, notebooks:notebook_id(name), inviter:invited_by(display_name)`)
     .eq('email', email.toLowerCase())
@@ -28,7 +28,7 @@ export async function fetchNotebookInvitations(email: string | null): Promise<Pe
 }
 
 export async function acceptNotebookInvitationRemote(invitationId: string) {
-  if (!supabase) return;
-  const { error } = await supabase.rpc('accept_notebook_invitation', { target_invitation_id: invitationId });
+  if (!backend) return;
+  const { error } = await backend.rpc('accept_notebook_invitation', { target_invitation_id: invitationId });
   if (error) throw error;
 }

@@ -1,11 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { backend, isBackendConfigured } from '../lib/backend';
 import { useAuth } from './AuthContext';
 import type { CalculatedNotebook, Notebook, NotebookMember, NotebookMembershipRole, NotebookPlace, PendingNotebookInvitation, SavedPlace } from '../domain/models';
 import { acceptNotebookInvitationRemote, fetchNotebookInvitations, isMissingSupabaseObject, runNotebookMutation } from '../data/notebookService';
 import { enrichNotebookMembers, mapNotebookMembers, mapNotebookPlaces, mapNotebooks, toRemoteNotebookPlace, toRemoteNotebookPlaceUpdate } from '../data/notebookMappers';
 import { calculateNotebook } from '../domain/notebookPermissions';
 import { ensurePersonalNotebook, readLocalNotebookState, writeLocalNotebookState } from '../data/notebookPersistence';
+import { useRemoteRefresh } from '../hooks/useRemoteRefresh';
 
 export type { Notebook, NotebookPlace, PendingNotebookInvitation } from '../domain/models';
 
@@ -46,6 +47,7 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
     const [notebookMembers, setNotebookMembers] = useState<NotebookMember[]>([]);
     const [notebookPlaces, setNotebookPlaces] = useState<NotebookPlace[]>([]);
     const [pendingNotebookInvitations, setPendingNotebookInvitations] = useState<PendingNotebookInvitation[]>([]);
+    const previousInvitations = useRef<{ email: string; ids: Set<string> } | null>(null);
     const [isLoaded, setIsLoaded] = useState(false);
     const [isSyncing, setIsSyncing] = useState(false);
     const [libraryStatus, setLibraryStatus] = useState<NotebookContextType['libraryStatus']>('loading');
@@ -57,7 +59,7 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
     // This prevents remote refresh from accidentally removing places the user just created.
     const pendingLocalIdsRef = useRef<Set<string>>(new Set());
 
-    const isRemoteMode = isSupabaseConfigured && Boolean(session);
+    const isRemoteMode = isBackendConfigured && Boolean(session);
 
     const refreshContext = useCallback(async () => {
         let loadedNotebooks: Notebook[] = [];
@@ -66,7 +68,7 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
         let loadedInvitations: PendingNotebookInvitation[] = [];
         let successRemote = false;
 
-        if (isRemoteMode && supabase) {
+        if (isRemoteMode && backend) {
             setIsSyncing(true);
             setLibraryStatus('loading');
             setLibraryError(null);
@@ -81,7 +83,7 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
                 loadedInvitations = await fetchNotebookInvitations(userEmail);
 
                 // Fetch memberships
-                const membershipResp = await supabase
+                const membershipResp = await backend
                     .from('notebook_memberships')
                     .select('id, notebook_id, user_id, role')
                     .eq('user_id', session!.user.id);
@@ -95,7 +97,7 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
                 let allNotebookIds = [...ownNotebookIds];
 
                 // Get notebooks created by user just in case
-                const nbsResp = await supabase.from('notebooks').select('id').eq('created_by', session!.user.id);
+                const nbsResp = await backend.from('notebooks').select('id').eq('created_by', session!.user.id);
                 if (nbsResp.error) throw nbsResp.error;
                 if (nbsResp.data) {
                     nbsResp.data.forEach((nb: any) => {
@@ -105,9 +107,9 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
 
                 if (allNotebookIds.length > 0) {
                     const [nbs, places, members] = await Promise.all([
-                        supabase.from('notebooks').select('*').in('id', allNotebookIds),
-                        supabase.from('notebook_places').select('*').in('notebook_id', allNotebookIds),
-                        supabase.from('notebook_memberships').select('*').in('notebook_id', allNotebookIds),
+                        backend.from('notebooks').select('*').in('id', allNotebookIds),
+                        backend.from('notebook_places').select('*').in('notebook_id', allNotebookIds),
+                        backend.from('notebook_memberships').select('*').in('notebook_id', allNotebookIds),
                     ]);
 
                     if (nbs.error) throw nbs.error;
@@ -117,7 +119,7 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
                     loadedMembers = mapNotebookMembers(members.data ?? []);
                     const memberUserIds = Array.from(new Set(loadedMembers.map((member) => member.userId)));
                     if (memberUserIds.length > 0) {
-                        const profileResponse = await supabase.from('profiles').select('id, display_name, email, avatar_url').in('id', memberUserIds);
+                        const profileResponse = await backend.from('profiles').select('id, display_name, email, avatar_url').in('id', memberUserIds);
                         if (!profileResponse.error) {
                             loadedMembers = enrichNotebookMembers(loadedMembers, profileResponse.data ?? []);
                         }
@@ -133,14 +135,14 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
 
                 for (const notebook of loadedNotebooks.filter((item) => item.createdBy === session!.user.id)) {
                     if (loadedMembers.some((member) => member.notebookId === notebook.id && member.userId === session!.user.id)) continue;
-                    const membership = await supabase.from('notebook_memberships').insert({ notebook_id: notebook.id, user_id: session!.user.id, role: 'owner' }).select('id').single();
+                    const membership = await backend.from('notebook_memberships').insert({ notebook_id: notebook.id, user_id: session!.user.id, role: 'owner' }).select('id').single();
                     if (membership.error) throw membership.error;
                     loadedMembers.push({ id: membership.data.id, notebookId: notebook.id, userId: session!.user.id, role: 'owner' });
                 }
 
                 let remotePersonal = loadedNotebooks.find(n => n.type === 'personal');
                 if (!remotePersonal) {
-                    const { data, error } = await supabase.from('notebooks').insert({
+                    const { data, error } = await backend.from('notebooks').insert({
                         name: 'Địa điểm của tôi',
                         type: 'personal',
                         created_by: session!.user.id
@@ -150,13 +152,13 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
                     if (data && !error) {
                         remotePersonal = { id: data.id, name: 'Địa điểm của tôi', type: 'personal', createdBy: session!.user.id };
                         loadedNotebooks.unshift(remotePersonal);
-                        const membership = await supabase.from('notebook_memberships').insert({
+                        const membership = await backend.from('notebook_memberships').insert({
                             notebook_id: data.id,
                             user_id: session!.user.id,
                             role: 'owner',
                         }).select('id').single();
                         if (membership.error) {
-                            await supabase.from('notebooks').delete().eq('id', data.id);
+                            await backend.from('notebooks').delete().eq('id', data.id);
                             throw membership.error;
                         }
                         loadedMembers.push({ id: membership.data.id, notebookId: data.id, userId: session!.user.id, role: 'owner' });
@@ -174,7 +176,7 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
                         
                         if (localOnlyPlaces.length > 0) {
                             for (const p of localOnlyPlaces) {
-                                const { data, error } = await supabase.from('notebook_places').insert(
+                                const { data, error } = await backend.from('notebook_places').insert(
                                     toRemoteNotebookPlace(remotePersonal.id, p, session!.user.id),
                                 ).select('id').single();
                                 if (error) throw error;
@@ -252,40 +254,27 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
         refreshContext();
     }, [refreshContext]);
 
-    useEffect(() => {
-        if (!isRemoteMode || !supabase || !userEmail) {
-            return;
+    const refreshInvitations = useCallback(async () => {
+        if (!isRemoteMode || !userEmail) return;
+
+        const invitations = await fetchNotebookInvitations(userEmail);
+        const previous = previousInvitations.current;
+        if (previous?.email !== userEmail) return;
+
+        if (invitations.some((invitation) => !previous.ids.has(invitation.id))) {
+            window.dispatchEvent(new CustomEvent('new_notebook_invitation_event'));
         }
+        previousInvitations.current = { email: userEmail, ids: new Set(invitations.map(({ id }) => id)) };
+        setPendingNotebookInvitations(invitations);
+    }, [isRemoteMode, userEmail]);
 
-        const client = supabase;
-        let isSubscribed = true;
-        const channel = client
-            .channel('public:notebook_invitations:notebookContext')
-            .on(
-                'postgres_changes',
-                {
-                    event: '*',
-                    schema: 'public',
-                    table: 'notebook_invitations',
-                    filter: `email=eq.${userEmail.toLowerCase()}`,
-                },
-                (payload) => {
-                    if (!isSubscribed) return;
-                    void refreshContext().catch((error) => {
-                        console.error('Failed to refresh notebook invitations from realtime event', error);
-                    });
-                    if (payload.eventType === 'INSERT' && typeof window !== 'undefined') {
-                        window.dispatchEvent(new CustomEvent('new_notebook_invitation_event'));
-                    }
-                }
-            )
-            .subscribe();
+    useEffect(() => {
+        previousInvitations.current = isRemoteMode && userEmail
+            ? { email: userEmail, ids: new Set(pendingNotebookInvitations.map(({ id }) => id)) }
+            : null;
+    }, [isRemoteMode, pendingNotebookInvitations, userEmail]);
 
-        return () => {
-            isSubscribed = false;
-            void client.removeChannel(channel);
-        };
-    }, [isRemoteMode, refreshContext, userEmail]);
+    useRemoteRefresh(isRemoteMode && Boolean(userEmail), refreshInvitations);
 
     // Local Sync Dump when offline or not registered to backend
     useEffect(() => {
@@ -301,8 +290,8 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
             let id = 'nb_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 5);
 
             let ownerMembership: NotebookMember | null = null;
-            if (isRemoteMode && supabase) {
-                const { data, error } = await supabase.from('notebooks').insert({
+            if (isRemoteMode && backend) {
+                const { data, error } = await backend.from('notebooks').insert({
                     name: nextName, type, created_by: session!.user.id
                 }).select('id').single();
 
@@ -312,13 +301,13 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
                 if (data) id = data.id;
 
                 // Create membership for creator so notebook is visible after refresh
-                const { data: membershipData, error: membershipError } = await supabase.from('notebook_memberships').insert({
+                const { data: membershipData, error: membershipError } = await backend.from('notebook_memberships').insert({
                     notebook_id: id,
                     user_id: session!.user.id,
                     role: 'owner',
                 }).select('id').single();
                 if (membershipError) {
-                    await supabase.from('notebooks').delete().eq('id', id);
+                    await backend.from('notebooks').delete().eq('id', id);
                     throw membershipError;
                 }
                 ownerMembership = { id: membershipData.id, notebookId: id, userId: session!.user.id, role: 'owner' };
@@ -349,8 +338,8 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
         if (!nextName) return { success: false, error: 'Tên bộ sưu tập không được để trống.' };
         if (isRemoteMode && libraryStatus !== 'ready-remote') return { success: false, error: 'Thư viện cloud đang không khả dụng.' };
         setNotebooks((items) => items.map((item) => item.id === id ? { ...item, name: nextName } : item));
-        if (!isRemoteMode || !supabase) return { success: true };
-        const { error } = await supabase.from('notebooks').update({ name: nextName }).eq('id', id);
+        if (!isRemoteMode || !backend) return { success: true };
+        const { error } = await backend.from('notebooks').update({ name: nextName }).eq('id', id);
         if (error) {
             setNotebooks((items) => items.map((item) => item.id === id ? current : item));
             return { success: false, error: error.message };
@@ -384,7 +373,7 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
             pendingLocalIdsRef.current.add(id);
             setNotebookPlaces(prev => [...prev, newPlace]);
 
-            if (isRemoteMode && supabase) {
+            if (isRemoteMode && backend) {
                 // Skip remote insert for local-only notebooks (e.g. 'default-personal')
                 const isNotebookUuid = /^[0-9a-fA-F]{8}-/.test(notebookId);
                 if (!isNotebookUuid) {
@@ -395,7 +384,7 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
                 // Our schema uses uuid default gen_random_uuid() so we don't pass id string if it doesn't match uuid format
                 const isUuid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(id);
 
-                const { data, error } = await supabase.from('notebook_places').insert(
+                const { data, error } = await backend.from('notebook_places').insert(
                     toRemoteNotebookPlace(notebookId, place, session!.user.id, isUuid ? id : undefined),
                 ).select('id').single();
 
@@ -444,8 +433,8 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
             const updatedAt = new Date().toISOString();
             setNotebookPlaces(prev => prev.map(p => p.id === id ? { ...p, ...placeUpdates, updatedAt } : p));
 
-            if (isRemoteMode && supabase) {
-                const client = supabase;
+            if (isRemoteMode && backend) {
+                const client = backend;
                 await runNotebookMutation(() => client.from('notebook_places').update(toRemoteNotebookPlaceUpdate(placeUpdates)).eq('id', id));
             }
             return { success: true };
@@ -464,8 +453,8 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
         const wasPending = pendingLocalIdsRef.current.has(id);
         pendingLocalIdsRef.current.delete(id);
         setNotebookPlaces(prev => prev.filter(p => p.id !== id));
-        if (isRemoteMode && supabase) {
-            const client = supabase;
+        if (isRemoteMode && backend) {
+            const client = backend;
             try {
                 await runNotebookMutation(() => client.from('notebook_places').delete().eq('id', id));
             } catch (error) {
@@ -483,8 +472,8 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
         const pendingIds = ids.filter(id => pendingLocalIdsRef.current.has(id));
         ids.forEach(id => pendingLocalIdsRef.current.delete(id));
         setNotebookPlaces(prev => prev.filter(p => !ids.includes(p.id)));
-        if (isRemoteMode && supabase) {
-            const client = supabase;
+        if (isRemoteMode && backend) {
+            const client = backend;
             try {
                 await runNotebookMutation(() => client.from('notebook_places').delete().in('id', ids));
             } catch (error) {
@@ -506,14 +495,14 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
             if (!email || !email.includes('@')) {
                 return { success: false, error: 'Email không hợp lệ.' };
             }
-            if (!isRemoteMode || !supabase || !session) {
+            if (!isRemoteMode || !backend || !session) {
                 return { success: false, error: 'Cần đăng nhập để mời thành viên.' };
             }
             const notebook = notebooks.find((item) => item.id === notebookId);
             if (notebook && !notebook.permissions.canInvite) {
                 return { success: false, error: 'Bạn không có quyền mời thành viên vào Thư viện này.' };
             }
-            const { error } = await supabase.from('notebook_invitations').insert({
+            const { error } = await backend.from('notebook_invitations').insert({
                 notebook_id: notebookId,
                 email: email.toLowerCase().trim(),
                 role,
@@ -536,7 +525,7 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
 
     const acceptNotebookInvitation = async (invitationId: string) => {
         if (isRemoteMode && libraryStatus !== 'ready-remote') throw new Error('Thư viện cloud đang không khả dụng.');
-        if (!isRemoteMode || !supabase || !session || !profile?.id) {
+        if (!isRemoteMode || !backend || !session || !profile?.id) {
             return;
         }
 
@@ -546,10 +535,10 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
 
     const declineNotebookInvitation = async (invitationId: string) => {
         if (isRemoteMode && libraryStatus !== 'ready-remote') throw new Error('Thư viện cloud đang không khả dụng.');
-        if (!isRemoteMode || !supabase) {
+        if (!isRemoteMode || !backend) {
             return;
         }
-        const client = supabase;
+        const client = backend;
 
         await runNotebookMutation(() => client.from('notebook_invitations').update({
             status: 'declined',
@@ -563,8 +552,8 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
         if (!previous || previous.role === 'owner') throw new Error('Không thể thay đổi vai trò owner.');
         if (!notebooks.find((item) => item.id === previous.notebookId)?.permissions.canManageMembers) throw new Error('Bạn không có quyền quản lý thành viên.');
         setNotebookMembers((current) => current.map((item) => item.id === membershipId ? { ...item, role } : item));
-        if (!isRemoteMode || !supabase) return;
-        const { error } = await supabase.from('notebook_memberships').update({ role }).eq('id', membershipId);
+        if (!isRemoteMode || !backend) return;
+        const { error } = await backend.from('notebook_memberships').update({ role }).eq('id', membershipId);
         if (error) {
             setNotebookMembers((current) => current.map((item) => item.id === membershipId ? previous : item));
             throw error;
@@ -578,8 +567,8 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
         if (!previous || previous.role === 'owner') throw new Error('Không thể xóa owner khỏi Thư viện.');
         if (!notebooks.find((item) => item.id === previous.notebookId)?.permissions.canManageMembers) throw new Error('Bạn không có quyền quản lý thành viên.');
         setNotebookMembers((current) => current.filter((item) => item.id !== membershipId));
-        if (!isRemoteMode || !supabase) return;
-        const { error } = await supabase.from('notebook_memberships').delete().eq('id', membershipId);
+        if (!isRemoteMode || !backend) return;
+        const { error } = await backend.from('notebook_memberships').delete().eq('id', membershipId);
         if (error) {
             setNotebookMembers((current) => [...current, previous]);
             throw error;
@@ -588,11 +577,11 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
     };
 
     const transferNotebookOwnership = async (membershipId: string) => {
-        if (!isRemoteMode || !supabase || libraryStatus !== 'ready-remote') throw new Error('Cần kết nối Thư viện cloud để chuyển quyền sở hữu.');
+        if (!isRemoteMode || !backend || libraryStatus !== 'ready-remote') throw new Error('Cần kết nối Thư viện cloud để chuyển quyền sở hữu.');
         const target = notebookMembers.find((item) => item.id === membershipId);
         const notebook = target ? notebooks.find((item) => item.id === target.notebookId) : null;
         if (!target || target.role === 'owner' || notebook?.membershipRole !== 'owner') throw new Error('Chỉ owner có thể chuyển quyền cho thành viên khác.');
-        const { error } = await supabase.rpc('transfer_notebook_ownership', { target_membership_id: membershipId });
+        const { error } = await backend.rpc('transfer_notebook_ownership', { target_membership_id: membershipId });
         if (error) throw error;
         await refreshContext();
     };
@@ -607,10 +596,10 @@ export function NotebookProvider({ children }: { children: React.ReactNode }) {
             setNotebooks(prev => prev.filter(n => n.id !== id));
             setNotebookPlaces(prev => prev.filter(p => p.notebookId !== id));
 
-            if (isRemoteMode && supabase) {
+            if (isRemoteMode && backend) {
                 const isUuid = /^[0-9a-fA-F]{8}-/.test(id);
                 if (isUuid) {
-                    const { error } = await supabase.from('notebooks').delete().eq('id', id);
+                    const { error } = await backend.from('notebooks').delete().eq('id', id);
                     if (error) {
                         throw error;
                     }

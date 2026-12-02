@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
+import { publicShareBackend } from '../lib/backend';
 import { Icons } from '../components/Icons';
 import { formatLocalDate } from '../utils/date';
 
@@ -11,11 +11,11 @@ export function PublicTripShare() {
   const [data, setData] = useState<PublicShareData | null>();
   useEffect(() => {
     let active = true;
-    if (!supabase) {
+    if (!publicShareBackend) {
       setData(null);
       return () => { active = false; };
     }
-    void supabase.rpc('get_public_trip_share', { p_token: token }).then(({ data: value, error }) => { if (active) setData(error ? null : value as PublicShareData | null); });
+    void publicShareBackend.rpc('get_public_trip_share', { p_token: token }).then(({ data: value, error }) => { if (active) setData(error ? null : value as PublicShareData | null); });
     return () => { active = false; };
   }, [token]);
   useEffect(() => {

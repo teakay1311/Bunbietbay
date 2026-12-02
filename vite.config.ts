@@ -9,6 +9,15 @@ export default defineConfig(({ mode }) => {
   const basePath = env.VITE_BASE_PATH || '/';
   const normalizedBasePath = basePath.endsWith('/') ? basePath : `${basePath}/`;
   const disablePwa = env.VITE_DISABLE_PWA === 'true' || process.cwd().includes("'");
+  const cloudConfig = {
+    authUrl: env.VITE_NEON_AUTH_URL,
+    dataUrl: env.VITE_NEON_DATA_API_URL,
+    siteUrl: env.VITE_AUTH_SITE_URL,
+  };
+  if ((env.VITE_REQUIRE_AUTH === 'true' || env.VITE_DESKTOP_RELEASE === 'true' ||
+    Object.values(cloudConfig).some(Boolean)) && !Object.values(cloudConfig).every(Boolean)) {
+    throw new Error('Cần cấu hình VITE_NEON_AUTH_URL, VITE_NEON_DATA_API_URL và VITE_AUTH_SITE_URL.');
+  }
 
   return {
     base: normalizedBasePath,
@@ -21,7 +30,7 @@ export default defineConfig(({ mode }) => {
             'vendor-motion': ['motion/react'],
             'vendor-dnd': ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
             'vendor-charts': ['recharts'],
-            'vendor-supabase': ['@supabase/supabase-js']
+            'vendor-neon': ['@neon/neon-js/supabase']
           }
         }
       }
@@ -29,6 +38,17 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'bunbietbay-desktop-cloud',
+        generateBundle() {
+          if (env.VITE_USE_HASH_ROUTER !== 'true' || basePath !== './') return;
+          this.emitFile({
+            type: 'asset',
+            fileName: 'desktop-cloud.json',
+            source: JSON.stringify(cloudConfig),
+          });
+        },
+      },
       VitePWA({
         disable: disablePwa,
         registerType: 'autoUpdate',

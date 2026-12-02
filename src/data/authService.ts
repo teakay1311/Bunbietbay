@@ -1,5 +1,4 @@
-import type { Session } from '@supabase/supabase-js';
-import { supabase } from '../lib/supabase';
+import { backend, type BackendSession } from '../lib/backend';
 import type { UserProfile } from '../domain/models';
 import { buildDefaultAvatar, getDefaultDisplayName } from '../domain/profileDefaults';
 
@@ -26,8 +25,8 @@ type InvitationRow = {
 };
 
 export async function fetchProfile(userId: string): Promise<UserProfile | null> {
-  if (!supabase) return null;
-  const { data, error } = await supabase
+  if (!backend) return null;
+  const { data, error } = await backend
     .from('profiles')
     .select('id, email, display_name, avatar_url, phone, birthdate, bio')
     .eq('id', userId)
@@ -46,18 +45,18 @@ export async function fetchProfile(userId: string): Promise<UserProfile | null> 
   };
 }
 
-export async function ensureProfile(session: Session): Promise<UserProfile> {
-  if (!supabase) throw new Error('Supabase chưa được cấu hình');
+export async function ensureProfile(session: BackendSession): Promise<UserProfile> {
+  if (!backend) throw new Error('Chưa cấu hình kết nối Neon');
   const existing = await fetchProfile(session.user.id);
   if (existing) return existing;
 
   const email = session.user.email?.toLowerCase() ?? '';
-  const { error } = await supabase.from('profiles').insert({
+  const { error } = await backend.from('profiles').upsert({
     id: session.user.id,
     email,
     display_name: getDefaultDisplayName(email),
     avatar_url: buildDefaultAvatar(session.user.id),
-  });
+  }, { onConflict: 'id', ignoreDuplicates: true });
   if (error) throw error;
 
   const profile = await fetchProfile(session.user.id);
@@ -66,8 +65,8 @@ export async function ensureProfile(session: Session): Promise<UserProfile> {
 }
 
 export async function fetchInvitations(email: string | null): Promise<PendingInvitation[]> {
-  if (!supabase || !email) return [];
-  const { data, error } = await supabase
+  if (!backend || !email) return [];
+  const { data, error } = await backend
     .from('trip_invitations')
     .select(`id, trip_id, email, role, status, created_at, trips:trip_id(title), inviter:invited_by(display_name)`)
     .eq('email', email.toLowerCase())

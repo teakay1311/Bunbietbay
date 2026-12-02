@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useAppContext } from './AppContext';
-import { supabase } from '../lib/supabase';
+import { backend } from '../lib/backend';
 import { classifyRemoteWorkspaceError } from '../utils/cloudSyncDecisions';
 import { coalesceOfflineMutations, DEFAULT_COLLABORATION_SETTINGS, getCollaborationPermissions, orderOfflineMutations } from '../features/collaboration/selectors';
 import type {
@@ -118,7 +118,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
     if (!navigator.onLine && isRemoteMode) throw new Error('Cần kết nối mạng để thay đổi quyền cộng tác.');
     const value = { tripId, ...input, updatedAt: now() };
     await commit({
-      remote: async () => { const { error } = await supabase!.from('trip_collaboration_settings').upsert({ trip_id: tripId, viewer_can_vote: input.viewerCanVote, viewer_can_comment: input.viewerCanComment, viewer_can_update_assigned_tasks: input.viewerCanUpdateAssignedTasks }, { onConflict: 'trip_id' }); if (error) throw error; },
+      remote: async () => { const { error } = await backend!.from('trip_collaboration_settings').upsert({ trip_id: tripId, viewer_can_vote: input.viewerCanVote, viewer_can_comment: input.viewerCanComment, viewer_can_update_assigned_tasks: input.viewerCanUpdateAssignedTasks }, { onConflict: 'trip_id' }); if (error) throw error; },
       local: () => updatePersistedState((state) => ({ ...state, collaborationSettings: [value, ...state.collaborationSettings.filter((item) => item.tripId !== tripId)] })),
     });
   }, [commit, getPermissions, isRemoteMode, updatePersistedState]);
@@ -131,7 +131,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
     const task: TripTask = { id: id(), tripId: input.tripId, title: input.title.trim(), description: input.description?.trim(), status: 'todo', priority: input.priority ?? 'normal', assigneeId: input.assigneeId, dueDate: input.dueDate, dueTime: input.dueTime, activityId: input.activityId, placeId: input.placeId, createdBy: viewerId, createdAt: timestamp, updatedAt: timestamp };
     if (!task.title) throw new Error('Tên nhiệm vụ không được để trống.');
     const payload = { id: task.id, trip_id: task.tripId, title: task.title, description: task.description, status: task.status, priority: task.priority, assignee_id: task.assigneeId, due_date: task.dueDate, due_time: task.dueTime, activity_id: task.activityId, place_id: task.placeId, created_by: task.createdBy, created_at: timestamp, updated_at: timestamp };
-    await commit({ remote: async () => { const { error } = await supabase!.from('trip_tasks').insert(payload); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, tasks: [task, ...state.tasks] })), offline: { entityType: 'task', entityId: task.id, tripId: task.tripId, action: 'create', payload } });
+    await commit({ remote: async () => { const { error } = await backend!.from('trip_tasks').insert(payload); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, tasks: [task, ...state.tasks] })), offline: { entityType: 'task', entityId: task.id, tripId: task.tripId, action: 'create', payload } });
   }, [assertTripLinks, commit, getPermissions, trips, updatePersistedState, viewerId]);
 
   const updateTask = useCallback(async (taskId: string, input: Partial<TaskInput & { status: TripTaskStatus }>) => {
@@ -150,7 +150,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
       remote: async () => {
         const trip = trips.find((item) => item.id === task.tripId);
         const viewerOnly = trip?.membershipRole === 'viewer';
-        const response = viewerOnly ? await supabase!.rpc('update_own_assigned_task_status', { p_task_id: taskId, p_status: input.status }) : await supabase!.from('trip_tasks').update(payload).eq('id', taskId);
+        const response = viewerOnly ? await backend!.rpc('update_own_assigned_task_status', { p_task_id: taskId, p_status: input.status }) : await backend!.from('trip_tasks').update(payload).eq('id', taskId);
         if (response.error) throw response.error;
       },
       local: () => updatePersistedState((state) => ({ ...state, tasks: state.tasks.map((item) => item.id === taskId ? next : item) })),
@@ -162,7 +162,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
   const deleteTask = useCallback(async (taskId: string) => {
     const task = snapshot.tasks.find((item) => item.id === taskId);
     if (!task || !getPermissions(task.tripId).canCreateTasks) throw new Error('Bạn không có quyền xóa nhiệm vụ.');
-    await commit({ remote: async () => { const { error } = await supabase!.from('trip_tasks').delete().eq('id', taskId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, tasks: state.tasks.filter((item) => item.id !== taskId), comments: state.comments.filter((item) => !(item.targetType === 'task' && item.targetId === taskId)) })), offline: { entityType: 'task', entityId: taskId, tripId: task.tripId, action: 'delete', payload: {}, baseUpdatedAt: task.updatedAt } });
+    await commit({ remote: async () => { const { error } = await backend!.from('trip_tasks').delete().eq('id', taskId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, tasks: state.tasks.filter((item) => item.id !== taskId), comments: state.comments.filter((item) => !(item.targetType === 'task' && item.targetId === taskId)) })), offline: { entityType: 'task', entityId: taskId, tripId: task.tripId, action: 'delete', payload: {}, baseUpdatedAt: task.updatedAt } });
   }, [commit, getPermissions, snapshot.tasks, updatePersistedState]);
 
   const createPoll = useCallback(async (input: PollInput) => {
@@ -176,7 +176,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
     const options: TripPollOption[] = input.options.map((option) => ({ ...option, id: id(), pollId: poll.id, tripId: poll.tripId, label: option.label.trim(), createdAt: timestamp }));
     const pollPayload = { id: poll.id, trip_id: poll.tripId, question: poll.question, kind: poll.kind, selection_mode: poll.selectionMode, status: poll.status, deadline: poll.deadline, created_by: poll.createdBy, created_at: timestamp, updated_at: timestamp };
     const optionPayloads = options.map((option) => ({ id: option.id, poll_id: option.pollId, trip_id: option.tripId, label: option.label, activity_id: option.activityId, place_id: option.placeId, proposed_date: option.proposedDate, proposed_time: option.proposedTime, created_at: timestamp }));
-    await commit({ remote: async () => { const created = await supabase!.from('trip_polls').insert(pollPayload); if (created.error) throw created.error; const added = await supabase!.from('trip_poll_options').insert(optionPayloads); if (added.error) throw added.error; }, local: () => updatePersistedState((state) => ({ ...state, polls: [poll, ...state.polls], pollOptions: [...options, ...state.pollOptions] })), offline: { entityType: 'poll', entityId: poll.id, tripId: poll.tripId, action: 'create', payload: { poll: pollPayload, options: optionPayloads } } });
+    await commit({ remote: async () => { const created = await backend!.from('trip_polls').insert(pollPayload); if (created.error) throw created.error; const added = await backend!.from('trip_poll_options').insert(optionPayloads); if (added.error) throw added.error; }, local: () => updatePersistedState((state) => ({ ...state, polls: [poll, ...state.polls], pollOptions: [...options, ...state.pollOptions] })), offline: { entityType: 'poll', entityId: poll.id, tripId: poll.tripId, action: 'create', payload: { poll: pollPayload, options: optionPayloads } } });
   }, [assertTripLinks, commit, getPermissions, updatePersistedState, viewerId]);
 
   const setPollVote = useCallback(async (pollId: string, optionId: string) => {
@@ -188,7 +188,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
     const selectedOptionIds = poll.selectionMode === 'single' ? [optionId] : selected ? existing.filter((vote) => vote.optionId !== optionId).map((vote) => vote.optionId) : [...existing.map((vote) => vote.optionId), optionId];
     const nextVotes = selectedOptionIds.map((selectedId) => existing.find((vote) => vote.optionId === selectedId) ?? { id: id(), pollId, optionId: selectedId, tripId: poll.tripId, userId: viewerId, createdAt: now() });
     const payload = { pollId, tripId: poll.tripId, userId: viewerId, selectedOptionIds, votes: nextVotes.map((vote) => ({ id: vote.id, poll_id: pollId, option_id: vote.optionId, trip_id: poll.tripId, user_id: viewerId, created_at: vote.createdAt })) };
-    await commit({ remote: async () => { const removed = await supabase!.from('trip_poll_votes').delete().eq('poll_id', pollId).eq('user_id', viewerId); if (removed.error) throw removed.error; if (payload.votes.length) { const added = await supabase!.from('trip_poll_votes').insert(payload.votes); if (added.error) throw added.error; } }, local: () => updatePersistedState((state) => ({ ...state, pollVotes: [...state.pollVotes.filter((vote) => !(vote.pollId === pollId && vote.userId === viewerId)), ...nextVotes] })), offline: { entityType: 'vote', entityId: `${pollId}:${viewerId}`, tripId: poll.tripId, action: 'update', payload } });
+    await commit({ remote: async () => { const removed = await backend!.from('trip_poll_votes').delete().eq('poll_id', pollId).eq('user_id', viewerId); if (removed.error) throw removed.error; if (payload.votes.length) { const added = await backend!.from('trip_poll_votes').insert(payload.votes); if (added.error) throw added.error; } }, local: () => updatePersistedState((state) => ({ ...state, pollVotes: [...state.pollVotes.filter((vote) => !(vote.pollId === pollId && vote.userId === viewerId)), ...nextVotes] })), offline: { entityType: 'vote', entityId: `${pollId}:${viewerId}`, tripId: poll.tripId, action: 'update', payload } });
   }, [commit, getPermissions, snapshot.pollVotes, snapshot.polls, updatePersistedState, viewerId]);
 
   const closePoll = useCallback(async (pollId: string) => {
@@ -196,7 +196,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
     const role = trips.find((trip) => trip.id === poll?.tripId)?.membershipRole;
     if (!poll || !viewerId || !(poll.createdBy === viewerId || role === 'owner' || role === 'admin')) throw new Error('Bạn không có quyền đóng bình chọn.');
     const payload = { status: 'closed' };
-    await commit({ remote: async () => { const { error } = await supabase!.from('trip_polls').update(payload).eq('id', pollId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, polls: state.polls.map((item) => item.id === pollId ? { ...item, status: 'closed', updatedAt: now() } : item) })), offline: { entityType: 'poll', entityId: pollId, tripId: poll.tripId, action: 'update', payload, restorePayload: { poll: { id: poll.id, trip_id: poll.tripId, question: poll.question, kind: poll.kind, selection_mode: poll.selectionMode, status: 'closed', deadline: poll.deadline, created_by: poll.createdBy, created_at: poll.createdAt, updated_at: now() }, options: snapshot.pollOptions.filter((option) => option.pollId === poll.id).map((option) => ({ id: option.id, poll_id: option.pollId, trip_id: option.tripId, label: option.label, activity_id: option.activityId, place_id: option.placeId, proposed_date: option.proposedDate, proposed_time: option.proposedTime, created_at: option.createdAt })) }, baseUpdatedAt: poll.updatedAt } });
+    await commit({ remote: async () => { const { error } = await backend!.from('trip_polls').update(payload).eq('id', pollId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, polls: state.polls.map((item) => item.id === pollId ? { ...item, status: 'closed', updatedAt: now() } : item) })), offline: { entityType: 'poll', entityId: pollId, tripId: poll.tripId, action: 'update', payload, restorePayload: { poll: { id: poll.id, trip_id: poll.tripId, question: poll.question, kind: poll.kind, selection_mode: poll.selectionMode, status: 'closed', deadline: poll.deadline, created_by: poll.createdBy, created_at: poll.createdAt, updated_at: now() }, options: snapshot.pollOptions.filter((option) => option.pollId === poll.id).map((option) => ({ id: option.id, poll_id: option.pollId, trip_id: option.tripId, label: option.label, activity_id: option.activityId, place_id: option.placeId, proposed_date: option.proposedDate, proposed_time: option.proposedTime, created_at: option.createdAt })) }, baseUpdatedAt: poll.updatedAt } });
   }, [commit, snapshot.pollOptions, snapshot.polls, trips, updatePersistedState, viewerId]);
 
   const reopenPoll = useCallback(async (pollId: string) => {
@@ -204,14 +204,14 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
     const trip = trips.find((item) => item.id === poll?.tripId);
     if (!poll || !trip?.permissions.canManageTrip) throw new Error('Chỉ Owner/Admin mới có thể mở lại bình chọn.');
     const payload = { status: 'open' };
-    await commit({ remote: async () => { const { error } = await supabase!.from('trip_polls').update(payload).eq('id', pollId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, polls: state.polls.map((item) => item.id === pollId ? { ...item, status: 'open', updatedAt: now() } : item) })), offline: { entityType: 'poll', entityId: pollId, tripId: poll.tripId, action: 'update', payload, restorePayload: { poll: { id: poll.id, trip_id: poll.tripId, question: poll.question, kind: poll.kind, selection_mode: poll.selectionMode, status: 'open', deadline: poll.deadline, created_by: poll.createdBy, created_at: poll.createdAt, updated_at: now() }, options: snapshot.pollOptions.filter((option) => option.pollId === poll.id).map((option) => ({ id: option.id, poll_id: option.pollId, trip_id: option.tripId, label: option.label, activity_id: option.activityId, place_id: option.placeId, proposed_date: option.proposedDate, proposed_time: option.proposedTime, created_at: option.createdAt })) }, baseUpdatedAt: poll.updatedAt } });
+    await commit({ remote: async () => { const { error } = await backend!.from('trip_polls').update(payload).eq('id', pollId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, polls: state.polls.map((item) => item.id === pollId ? { ...item, status: 'open', updatedAt: now() } : item) })), offline: { entityType: 'poll', entityId: pollId, tripId: poll.tripId, action: 'update', payload, restorePayload: { poll: { id: poll.id, trip_id: poll.tripId, question: poll.question, kind: poll.kind, selection_mode: poll.selectionMode, status: 'open', deadline: poll.deadline, created_by: poll.createdBy, created_at: poll.createdAt, updated_at: now() }, options: snapshot.pollOptions.filter((option) => option.pollId === poll.id).map((option) => ({ id: option.id, poll_id: option.pollId, trip_id: option.tripId, label: option.label, activity_id: option.activityId, place_id: option.placeId, proposed_date: option.proposedDate, proposed_time: option.proposedTime, created_at: option.createdAt })) }, baseUpdatedAt: poll.updatedAt } });
   }, [commit, snapshot.pollOptions, snapshot.polls, trips, updatePersistedState]);
 
   const deletePoll = useCallback(async (pollId: string) => {
     const poll = snapshot.polls.find((item) => item.id === pollId);
     const trip = trips.find((item) => item.id === poll?.tripId);
     if (!poll || !(trip?.permissions.canManageTrip || poll.createdBy === viewerId && !snapshot.pollVotes.some((vote) => vote.pollId === pollId))) throw new Error('Bạn không có quyền xóa bình chọn này.');
-    await commit({ remote: async () => { const { error } = await supabase!.from('trip_polls').delete().eq('id', pollId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, polls: state.polls.filter((item) => item.id !== pollId), pollOptions: state.pollOptions.filter((item) => item.pollId !== pollId), pollVotes: state.pollVotes.filter((item) => item.pollId !== pollId), comments: state.comments.filter((item) => !(item.targetType === 'poll' && item.targetId === pollId)) })), offline: { entityType: 'poll', entityId: pollId, tripId: poll.tripId, action: 'delete', payload: {}, baseUpdatedAt: poll.updatedAt } });
+    await commit({ remote: async () => { const { error } = await backend!.from('trip_polls').delete().eq('id', pollId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, polls: state.polls.filter((item) => item.id !== pollId), pollOptions: state.pollOptions.filter((item) => item.pollId !== pollId), pollVotes: state.pollVotes.filter((item) => item.pollId !== pollId), comments: state.comments.filter((item) => !(item.targetType === 'poll' && item.targetId === pollId)) })), offline: { entityType: 'poll', entityId: pollId, tripId: poll.tripId, action: 'delete', payload: {}, baseUpdatedAt: poll.updatedAt } });
   }, [commit, snapshot.pollVotes, snapshot.polls, trips, updatePersistedState, viewerId]);
 
   const assertCommentTarget = useCallback((input: CommentInput) => {
@@ -232,7 +232,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
     const comment: TripComment = { id: id(), tripId: input.tripId, targetType: input.targetType, targetId: input.targetId, parentId: input.parentId, authorId: viewerId, body: input.body.trim(), mentionedUserIds: input.mentionedUserIds ?? [], createdAt: timestamp, updatedAt: timestamp };
     if (!comment.body) throw new Error('Bình luận không được để trống.');
     const payload = { id: comment.id, trip_id: comment.tripId, target_type: comment.targetType, target_id: comment.targetId, parent_id: comment.parentId, author_id: comment.authorId, body: comment.body, mentioned_user_ids: comment.mentionedUserIds, created_at: timestamp, updated_at: timestamp };
-    await commit({ remote: async () => { const { error } = await supabase!.from('trip_comments').insert(payload); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, comments: [...state.comments, comment] })), offline: { entityType: 'comment', entityId: comment.id, tripId: comment.tripId, action: 'create', payload } });
+    await commit({ remote: async () => { const { error } = await backend!.from('trip_comments').insert(payload); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, comments: [...state.comments, comment] })), offline: { entityType: 'comment', entityId: comment.id, tripId: comment.tripId, action: 'create', payload } });
   }, [assertCommentTarget, commit, getPermissions, updatePersistedState, viewerId]);
 
   const editComment = useCallback(async (commentId: string, body: string, mentionedUserIds: string[] = []) => {
@@ -242,7 +242,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
     if (mentionedUserIds.some((memberId) => !memberIds.has(memberId))) throw new Error('Chỉ có thể nhắc tên thành viên đang hoạt động.');
     const payload = { body: body.trim(), mentioned_user_ids: mentionedUserIds };
     if (!payload.body) throw new Error('Bình luận không được để trống.');
-    await commit({ remote: async () => { const { error } = await supabase!.from('trip_comments').update(payload).eq('id', commentId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, comments: state.comments.map((item) => item.id === commentId ? { ...item, body: payload.body, mentionedUserIds, updatedAt: now() } : item) })), offline: { entityType: 'comment', entityId: commentId, tripId: comment.tripId, action: 'update', payload, restorePayload: { id: comment.id, trip_id: comment.tripId, target_type: comment.targetType, target_id: comment.targetId, parent_id: comment.parentId, author_id: comment.authorId, body: payload.body, mentioned_user_ids: mentionedUserIds, created_at: comment.createdAt, updated_at: now() }, baseUpdatedAt: comment.updatedAt } });
+    await commit({ remote: async () => { const { error } = await backend!.from('trip_comments').update(payload).eq('id', commentId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, comments: state.comments.map((item) => item.id === commentId ? { ...item, body: payload.body, mentionedUserIds, updatedAt: now() } : item) })), offline: { entityType: 'comment', entityId: commentId, tripId: comment.tripId, action: 'update', payload, restorePayload: { id: comment.id, trip_id: comment.tripId, target_type: comment.targetType, target_id: comment.targetId, parent_id: comment.parentId, author_id: comment.authorId, body: payload.body, mentioned_user_ids: mentionedUserIds, created_at: comment.createdAt, updated_at: now() }, baseUpdatedAt: comment.updatedAt } });
   }, [commit, snapshot.comments, trips, updatePersistedState, viewerId]);
 
   const deleteComment = useCallback(async (commentId: string) => {
@@ -251,23 +251,23 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
     if (!comment || !(comment.authorId === viewerId || trip?.permissions.canManageMembers)) throw new Error('Bạn không có quyền xóa bình luận.');
     const deletedAt = now();
     const payload = { body: '[Đã xóa]', mentioned_user_ids: [], deleted_at: deletedAt };
-    await commit({ remote: async () => { const { error } = await supabase!.from('trip_comments').update(payload).eq('id', commentId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, comments: state.comments.map((item) => item.id === commentId ? { ...item, body: '[Đã xóa]', mentionedUserIds: [], deletedAt, updatedAt: deletedAt } : item) })), offline: { entityType: 'comment', entityId: commentId, tripId: comment.tripId, action: 'update', payload, restorePayload: { id: comment.id, trip_id: comment.tripId, target_type: comment.targetType, target_id: comment.targetId, parent_id: comment.parentId, author_id: comment.authorId, body: '[Đã xóa]', mentioned_user_ids: [], created_at: comment.createdAt, updated_at: deletedAt, deleted_at: deletedAt }, baseUpdatedAt: comment.updatedAt } });
+    await commit({ remote: async () => { const { error } = await backend!.from('trip_comments').update(payload).eq('id', commentId); if (error) throw error; }, local: () => updatePersistedState((state) => ({ ...state, comments: state.comments.map((item) => item.id === commentId ? { ...item, body: '[Đã xóa]', mentionedUserIds: [], deletedAt, updatedAt: deletedAt } : item) })), offline: { entityType: 'comment', entityId: commentId, tripId: comment.tripId, action: 'update', payload, restorePayload: { id: comment.id, trip_id: comment.tripId, target_type: comment.targetType, target_id: comment.targetId, parent_id: comment.parentId, author_id: comment.authorId, body: '[Đã xóa]', mentioned_user_ids: [], created_at: comment.createdAt, updated_at: deletedAt, deleted_at: deletedAt }, baseUpdatedAt: comment.updatedAt } });
   }, [commit, snapshot.comments, trips, updatePersistedState, viewerId]);
 
   const markNotificationRead = useCallback(async (notificationId: string) => {
     const notification = snapshot.notifications.find((item) => item.id === notificationId);
     if (!notification || notification.recipientId !== viewerId) return;
     const readAt = now();
-    if (isRemoteMode) { const { error } = await supabase!.from('trip_notifications').update({ read_at: readAt }).eq('id', notificationId); if (error) throw error; }
+    if (isRemoteMode) { const { error } = await backend!.from('trip_notifications').update({ read_at: readAt }).eq('id', notificationId); if (error) throw error; }
     updatePersistedState((state) => ({ ...state, notifications: state.notifications.map((item) => item.id === notificationId ? { ...item, readAt } : item) }));
   }, [isRemoteMode, snapshot.notifications, updatePersistedState, viewerId]);
 
   const replayMutation = useCallback(async (mutation: OfflineMutation) => {
-    if (!supabase) return;
+    if (!backend) return;
     const tableByEntity = { trip: 'trips', activity: 'activities', expense: 'expenses', place: 'saved_places', packing: 'packing_items', photo: 'photos', task: 'trip_tasks', poll: 'trip_polls', comment: 'trip_comments' } as const;
     if ((mutation.action === 'update' || mutation.action === 'delete') && mutation.baseUpdatedAt && mutation.entityType in tableByEntity) {
       const table = tableByEntity[mutation.entityType as keyof typeof tableByEntity];
-      const current = await supabase.from(table).select('*').eq('id', mutation.entityId).maybeSingle();
+      const current = await backend.from(table).select('*').eq('id', mutation.entityId).maybeSingle();
       if (current.error) throw current.error;
       if (!current.data) {
         if (mutation.action === 'delete') {
@@ -286,8 +286,8 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
     let error: unknown;
     if (mutation.entityType === 'trip' && mutation.action === 'create') {
       const value = mutation.payload as { row: Record<string, unknown>; ownerId?: string };
-      const created = await supabase.from('trips').insert(value.row); error = created.error;
-      if (!error && value.ownerId) error = (await supabase.from('trip_memberships').insert({ trip_id: mutation.entityId, user_id: value.ownerId, role: 'owner' })).error;
+      const created = await backend.from('trips').insert(value.row); error = created.error;
+      if (!error && value.ownerId) error = (await backend.from('trip_memberships').insert({ trip_id: mutation.entityId, user_id: value.ownerId, role: 'owner' })).error;
     }
     else if (mutation.entityType === 'photo' && mutation.action === 'create') {
       const value = mutation.payload as { row: Record<string, unknown>; offlineBlobKey?: string };
@@ -300,21 +300,21 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
           row.url = uploaded.url; row.storage = 'remote'; row.provider = 'cloudinary'; row.provider_public_id = uploaded.publicId;
         }
       }
-      ({ error } = await supabase.from('photos').insert(row));
+      ({ error } = await backend.from('photos').insert(row));
       if (!error && value.offlineBlobKey) await deleteOfflineMedia(value.offlineBlobKey);
     }
     else if (mutation.entityType === 'photo' && mutation.action === 'delete') {
-      ({ error } = await supabase.from('photos').delete().eq('id', mutation.entityId));
+      ({ error } = await backend.from('photos').delete().eq('id', mutation.entityId));
       if (!error && mutation.payload.providerPublicId) await deleteImageFromCloudinary(String(mutation.payload.providerPublicId));
     }
     else if (mutation.entityType in tableByEntity && !['poll', 'comment'].includes(mutation.entityType)) {
       const table = tableByEntity[mutation.entityType as keyof typeof tableByEntity];
-      ({ error } = mutation.action === 'create' ? await supabase.from(table).insert(mutation.payload) : mutation.action === 'delete' ? await supabase.from(table).delete().eq('id', mutation.entityId) : await supabase.from(table).update(mutation.payload).eq('id', mutation.entityId));
+      ({ error } = mutation.action === 'create' ? await backend.from(table).insert(mutation.payload) : mutation.action === 'delete' ? await backend.from(table).delete().eq('id', mutation.entityId) : await backend.from(table).update(mutation.payload).eq('id', mutation.entityId));
     }
-    else if (mutation.entityType === 'comment') ({ error } = mutation.action === 'create' ? await supabase.from('trip_comments').insert(mutation.payload) : await supabase.from('trip_comments').update(mutation.payload).eq('id', mutation.entityId));
-    else if (mutation.entityType === 'poll' && mutation.action === 'create') { const value = mutation.payload as { poll: Record<string, unknown>; options: Record<string, unknown>[] }; const pollResult = await supabase.from('trip_polls').insert(value.poll); error = pollResult.error; if (!error) error = (await supabase.from('trip_poll_options').insert(value.options)).error; }
-    else if (mutation.entityType === 'poll') ({ error } = mutation.action === 'delete' ? await supabase.from('trip_polls').delete().eq('id', mutation.entityId) : await supabase.from('trip_polls').update(mutation.payload).eq('id', mutation.entityId));
-    else if (mutation.entityType === 'vote') { const value = mutation.payload as { pollId: string; userId: string; votes: Record<string, unknown>[] }; const removed = await supabase.from('trip_poll_votes').delete().eq('poll_id', value.pollId).eq('user_id', value.userId); error = removed.error; if (!error && value.votes.length) error = (await supabase.from('trip_poll_votes').insert(value.votes)).error; }
+    else if (mutation.entityType === 'comment') ({ error } = mutation.action === 'create' ? await backend.from('trip_comments').insert(mutation.payload) : await backend.from('trip_comments').update(mutation.payload).eq('id', mutation.entityId));
+    else if (mutation.entityType === 'poll' && mutation.action === 'create') { const value = mutation.payload as { poll: Record<string, unknown>; options: Record<string, unknown>[] }; const pollResult = await backend.from('trip_polls').insert(value.poll); error = pollResult.error; if (!error) error = (await backend.from('trip_poll_options').insert(value.options)).error; }
+    else if (mutation.entityType === 'poll') ({ error } = mutation.action === 'delete' ? await backend.from('trip_polls').delete().eq('id', mutation.entityId) : await backend.from('trip_polls').update(mutation.payload).eq('id', mutation.entityId));
+    else if (mutation.entityType === 'vote') { const value = mutation.payload as { pollId: string; userId: string; votes: Record<string, unknown>[] }; const removed = await backend.from('trip_poll_votes').delete().eq('poll_id', value.pollId).eq('user_id', value.userId); error = removed.error; if (!error && value.votes.length) error = (await backend.from('trip_poll_votes').insert(value.votes)).error; }
     else throw new Error(`Chưa hỗ trợ đồng bộ ${mutation.entityType}.`);
     if (error) throw error;
     updatePersistedState((state) => ({ ...state, offlineMutations: state.offlineMutations.filter((item) => item.id !== mutation.id) }));
@@ -356,7 +356,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
 
   const refreshPublicShares = useCallback(async (tripId: string) => {
     if (!isRemoteMode || !getPermissions(tripId).canManageShares) { setPublicShares([]); return; }
-    const { data, error } = await supabase!.from('trip_public_shares').select('id, trip_id, scopes, expires_at, revoked_at, created_by, created_at, updated_at').eq('trip_id', tripId).order('created_at', { ascending: false });
+    const { data, error } = await backend!.from('trip_public_shares').select('id, trip_id, scopes, expires_at, revoked_at, created_by, created_at, updated_at').eq('trip_id', tripId).order('created_at', { ascending: false });
     if (error) throw error;
     setPublicShares((data ?? []).map((row) => ({ id: row.id, tripId: row.trip_id, scopes: row.scopes as PublicTripShareScope[], expiresAt: row.expires_at, revokedAt: row.revoked_at ?? undefined, createdBy: row.created_by, createdAt: row.created_at, updatedAt: row.updated_at })));
   }, [getPermissions, isRemoteMode]);
@@ -364,19 +364,22 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
   const createPublicShare = useCallback(async (tripId: string, scopes: PublicTripShareScope[], expiresAt: string) => {
     if (!isRemoteMode || !navigator.onLine || !viewerId || !getPermissions(tripId).canManageShares) throw new Error('Cần kết nối mạng và quyền quản trị để tạo link chia sẻ.');
     if (!scopes.length) throw new Error('Hãy chọn ít nhất một nội dung chia sẻ.');
+    const appOrigin = window.location.origin === 'null' ? import.meta.env.VITE_AUTH_SITE_URL : window.location.origin;
+    if (!appOrigin) throw new Error('Chưa cấu hình địa chỉ web để chia sẻ chuyến đi.');
+    const shareUrl = new URL('share/', new URL(import.meta.env.BASE_URL, appOrigin));
     const bytes = crypto.getRandomValues(new Uint8Array(32));
     const token = btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-    const { error } = await supabase!.from('trip_public_shares').insert({ trip_id: tripId, token_hash: await sha256(token), scopes, expires_at: expiresAt, created_by: viewerId });
+    const { error } = await backend!.from('trip_public_shares').insert({ trip_id: tripId, token_hash: await sha256(token), scopes, expires_at: expiresAt, created_by: viewerId });
     if (error) throw error;
     await refreshPublicShares(tripId);
     recordActivityLog({ tripId, action: 'created', entityType: 'share', summary: 'Tạo link chia sẻ chỉ đọc' });
-    return `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, '')}/share/${token}`;
+    return new URL(token, shareUrl).toString();
   }, [getPermissions, isRemoteMode, recordActivityLog, refreshPublicShares, viewerId]);
 
   const revokePublicShare = useCallback(async (shareId: string) => {
     const share = publicShares.find((item) => item.id === shareId);
     if (!share || !navigator.onLine || !getPermissions(share.tripId).canManageShares) throw new Error('Không thể thu hồi link này.');
-    const { error } = await supabase!.from('trip_public_shares').update({ revoked_at: now() }).eq('id', shareId);
+    const { error } = await backend!.from('trip_public_shares').update({ revoked_at: now() }).eq('id', shareId);
     if (error) throw error;
     await refreshPublicShares(share.tripId);
     recordActivityLog({ tripId: share.tripId, action: 'deleted', entityType: 'share', entityId: share.id, summary: 'Thu hồi link chia sẻ chỉ đọc' });

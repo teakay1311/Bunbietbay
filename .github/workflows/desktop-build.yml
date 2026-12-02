@@ -5,6 +5,7 @@ on:
 
 jobs:
   build:
+    environment: production
     strategy:
       matrix:
         include:
@@ -25,6 +26,14 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run ${{ matrix.command }}
+        env:
+          VITE_NEON_AUTH_URL: ${{ vars.VITE_NEON_AUTH_URL }}
+          VITE_NEON_DATA_API_URL: ${{ vars.VITE_NEON_DATA_API_URL }}
+          VITE_AUTH_SITE_URL: ${{ vars.VITE_AUTH_SITE_URL }}
+          VITE_CLOUDINARY_CLOUD_NAME: ${{ vars.VITE_CLOUDINARY_CLOUD_NAME }}
+          VITE_CLOUDINARY_UPLOAD_PRESET: ${{ vars.VITE_CLOUDINARY_UPLOAD_PRESET }}
+          VITE_CLOUDINARY_FOLDER: ${{ vars.VITE_CLOUDINARY_FOLDER }}
+          VITE_DESKTOP_RELEASE: "true"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

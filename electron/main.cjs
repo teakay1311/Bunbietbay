@@ -1,9 +1,12 @@
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const fs = require('fs/promises');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
+const { fetchCloud } = require('./cloud.cjs');
 
 const APP_STATE_FILE = 'app-state.json';
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+const rendererPath = path.join(__dirname, '..', 'dist', 'index.html');
 
 function canOpenExternalUrl(url) {
   try {
@@ -97,9 +100,17 @@ function createWindow() {
     return;
   }
 
-  mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  mainWindow.loadFile(rendererPath);
 }
 
+ipcMain.handle('desktop:fetch-cloud', async (event, request) => {
+  const frame = event.senderFrame;
+  if (!frame || frame !== event.sender.mainFrame ||
+    frame.url.split('#')[0] !== pathToFileURL(rendererPath).href) {
+    throw new Error('Invalid cloud request sender');
+  }
+  return fetchCloud(event.sender.session.cookies, path.dirname(rendererPath), request);
+});
 ipcMain.handle('desktop:load-state', async () => loadAppState());
 ipcMain.handle('desktop:save-state', async (_event, state) => {
   await saveAppState(state);

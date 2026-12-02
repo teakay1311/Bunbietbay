@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase';
+import { backend } from '../lib/backend';
 import { APP_STATE_VERSION } from '../utils/appState';
 import type {
   Activity,
@@ -122,11 +122,11 @@ export function getRemoteErrorMessage(error: unknown) {
 }
 
 export async function fetchRemoteWorkspace(userId: string, email: string | null): Promise<PersistedAppState> {
-  if (!supabase) {
-    throw new Error('Supabase chưa được cấu hình');
+  if (!backend) {
+    throw new Error('Chưa cấu hình kết nối Neon');
   }
 
-  const membershipResponse = await supabase
+  const membershipResponse = await backend
     .from('trip_memberships')
     .select('id, trip_id, user_id, role, created_at, revoked_at')
     .eq('user_id', userId)
@@ -144,7 +144,7 @@ export async function fetchRemoteWorkspace(userId: string, email: string | null)
   const tripIds = Array.from(new Set(ownMemberships.map((membership) => membership.trip_id)));
 
   const invitationsForMePromise = email
-    ? supabase
+    ? backend
       .from('trip_invitations')
       .select('id, trip_id, email, role, status, invited_by, accepted_by, created_at, updated_at')
       .eq('email', email.toLowerCase())
@@ -210,26 +210,26 @@ export async function fetchRemoteWorkspace(userId: string, email: string | null)
     tripSettingResponse,
     activityLogResponse,
   ] = await Promise.all([
-    supabase.from('trips').select('id, title, location, start_date, end_date, budget, base_currency, status, image, review, created_by, theme_color, created_at, updated_at').in('id', tripIds),
-    supabase.from('trip_memberships').select('id, trip_id, user_id, role, created_at, revoked_at').in('trip_id', tripIds),
+    backend.from('trips').select('id, title, location, start_date, end_date, budget, base_currency, status, image, review, created_by, theme_color, created_at, updated_at').in('id', tripIds),
+    backend.from('trip_memberships').select('id, trip_id, user_id, role, created_at, revoked_at').in('trip_id', tripIds),
     Promise.all([
-      supabase.from('trip_invitations').select('id, trip_id, email, role, status, invited_by, accepted_by, created_at, updated_at').in('trip_id', tripIds),
+      backend.from('trip_invitations').select('id, trip_id, email, role, status, invited_by, accepted_by, created_at, updated_at').in('trip_id', tripIds),
       invitationsForMePromise,
     ]),
-    supabase.from('activities').select('id, trip_id, date, time, title, location, note, type, image, map_url, booking_code, place_id, is_completed, duration_minutes, travel_minutes_after, created_at, updated_at').in('trip_id', tripIds),
-    supabase.from('expenses').select('id, trip_id, date, time, title, category, amount, original_amount, currency, exchange_rate, paid_by, participants, note, receipt_image, is_settlement, activity_id, place_id, created_at, updated_at').in('trip_id', tripIds),
-    supabase.from('saved_places').select('id, trip_id, name, type, phone, address, rating, note, source_notebook_place_id, created_at, updated_at').in('trip_id', tripIds),
-    supabase.from('packing_items').select('id, trip_id, name, is_packed, assignee_id, category, created_at, updated_at').in('trip_id', tripIds),
-    supabase.from('photos').select('id, trip_id, url, album, created_at, updated_at, storage, provider, provider_public_id, taken_on, place, people, tags, item_type, content, activity_id, place_id, content_hash, perceptual_hash, hash_version').in('trip_id', tripIds),
-    supabase.from('trip_collaboration_settings').select('trip_id, viewer_can_vote, viewer_can_comment, viewer_can_update_assigned_tasks, updated_at').in('trip_id', tripIds),
-    supabase.from('trip_tasks').select('id, trip_id, title, description, status, priority, assignee_id, due_date, due_time, activity_id, place_id, created_by, completed_by, completed_at, created_at, updated_at').in('trip_id', tripIds),
-    supabase.from('trip_polls').select('id, trip_id, question, kind, selection_mode, status, deadline, created_by, created_at, updated_at').in('trip_id', tripIds),
-    supabase.from('trip_poll_options').select('id, poll_id, trip_id, label, activity_id, place_id, proposed_date, proposed_time, created_at').in('trip_id', tripIds),
-    supabase.from('trip_poll_votes').select('id, poll_id, option_id, trip_id, user_id, created_at').in('trip_id', tripIds),
-    supabase.from('trip_comments').select('id, trip_id, target_type, target_id, parent_id, author_id, body, mentioned_user_ids, created_at, updated_at, deleted_at').in('trip_id', tripIds),
-    supabase.from('trip_notifications').select('id, trip_id, recipient_id, actor_id, type, event_key, title, message, entity_type, entity_id, read_at, created_at').eq('recipient_id', userId).order('created_at', { ascending: false }).limit(200),
-    supabase.from('trip_settings').select('trip_id, category_budgets, exchange_rates').in('trip_id', tripIds),
-    supabase.from('trip_activity_logs').select('id, trip_id, actor_id, actor_name, action, entity_type, entity_id, summary, created_at').in('trip_id', tripIds).order('created_at', { ascending: false }).limit(120),
+    backend.from('activities').select('id, trip_id, date, time, title, location, note, type, image, map_url, booking_code, place_id, is_completed, duration_minutes, travel_minutes_after, created_at, updated_at').in('trip_id', tripIds),
+    backend.from('expenses').select('id, trip_id, date, time, title, category, amount, original_amount, currency, exchange_rate, paid_by, participants, note, receipt_image, is_settlement, activity_id, place_id, created_at, updated_at').in('trip_id', tripIds),
+    backend.from('saved_places').select('id, trip_id, name, type, phone, address, rating, note, source_notebook_place_id, created_at, updated_at').in('trip_id', tripIds),
+    backend.from('packing_items').select('id, trip_id, name, is_packed, assignee_id, category, created_at, updated_at').in('trip_id', tripIds),
+    backend.from('photos').select('id, trip_id, url, album, created_at, updated_at, storage, provider, provider_public_id, taken_on, place, people, tags, item_type, content, activity_id, place_id, content_hash, perceptual_hash, hash_version').in('trip_id', tripIds),
+    backend.from('trip_collaboration_settings').select('trip_id, viewer_can_vote, viewer_can_comment, viewer_can_update_assigned_tasks, updated_at').in('trip_id', tripIds),
+    backend.from('trip_tasks').select('id, trip_id, title, description, status, priority, assignee_id, due_date, due_time, activity_id, place_id, created_by, completed_by, completed_at, created_at, updated_at').in('trip_id', tripIds),
+    backend.from('trip_polls').select('id, trip_id, question, kind, selection_mode, status, deadline, created_by, created_at, updated_at').in('trip_id', tripIds),
+    backend.from('trip_poll_options').select('id, poll_id, trip_id, label, activity_id, place_id, proposed_date, proposed_time, created_at').in('trip_id', tripIds),
+    backend.from('trip_poll_votes').select('id, poll_id, option_id, trip_id, user_id, created_at').in('trip_id', tripIds),
+    backend.from('trip_comments').select('id, trip_id, target_type, target_id, parent_id, author_id, body, mentioned_user_ids, created_at, updated_at, deleted_at').in('trip_id', tripIds),
+    backend.from('trip_notifications').select('id, trip_id, recipient_id, actor_id, type, event_key, title, message, entity_type, entity_id, read_at, created_at').eq('recipient_id', userId).order('created_at', { ascending: false }).limit(200),
+    backend.from('trip_settings').select('trip_id, category_budgets, exchange_rates').in('trip_id', tripIds),
+    backend.from('trip_activity_logs').select('id, trip_id, actor_id, actor_name, action, entity_type, entity_id, summary, created_at').in('trip_id', tripIds).order('created_at', { ascending: false }).limit(120),
   ]);
 
   for (const response of [tripResponse, allMembershipResponse, activityResponse, expenseResponse, placeResponse, packingResponse, photoResponse, collaborationSettingsResponse, taskResponse, pollResponse, pollOptionResponse, pollVoteResponse, commentResponse, notificationResponse]) {
@@ -249,7 +249,7 @@ export async function fetchRemoteWorkspace(userId: string, email: string | null)
   const allMemberships = (allMembershipResponse.data ?? []) as RemoteMembershipRow[];
   const profileIds = Array.from(new Set(allMemberships.map((membership) => membership.user_id)));
   const profileResponse = profileIds.length > 0
-    ? await supabase.from('profiles').select('id, email, display_name, avatar_url, phone, birthdate, bio').in('id', profileIds)
+    ? await backend.from('profiles').select('id, email, display_name, avatar_url, phone, birthdate, bio').in('id', profileIds)
     : { data: [], error: null };
 
   if (profileResponse.error) {

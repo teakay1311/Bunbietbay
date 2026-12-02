@@ -94,7 +94,7 @@ export function Settings() {
     authNotice,
     signOut,
     updateMyProfile,
-    updatePassword,
+    changePassword,
     clearAuthFeedback,
   } = useAuth();
   const {
@@ -119,6 +119,7 @@ export function Settings() {
   const [profileError, setProfileError] = useState<string | null>(null);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [passwordForm, setPasswordForm] = useState({
+    currentPassword: '',
     nextPassword: '',
     confirmPassword: '',
   });
@@ -257,8 +258,13 @@ export function Settings() {
     setProfileFeedback(null);
     clearAuthFeedback();
 
-    if (!passwordForm.nextPassword.trim() || passwordForm.nextPassword.length < 6) {
-      setPasswordError('Mật khẩu mới cần có ít nhất 6 ký tự.');
+    if (!passwordForm.currentPassword) {
+      setPasswordError('Hãy nhập mật khẩu hiện tại.');
+      return;
+    }
+
+    if (passwordForm.nextPassword.length < 8) {
+      setPasswordError('Mật khẩu mới cần có ít nhất 8 ký tự.');
       return;
     }
 
@@ -269,8 +275,9 @@ export function Settings() {
 
     try {
       setIsUpdatingPassword(true);
-      await updatePassword(passwordForm.nextPassword);
+      await changePassword(passwordForm.currentPassword, passwordForm.nextPassword);
       setPasswordForm({
+        currentPassword: '',
         nextPassword: '',
         confirmPassword: '',
       });
@@ -675,6 +682,17 @@ export function Settings() {
                           <p className="mt-2 text-sm leading-7 text-secondary dark:text-gray-300">
                             Dùng mật khẩu mới cho các lần đăng nhập sau, thay cho việc phải lấy OTP liên tục trong email.
                           </p>
+                        </div>
+                        <div className="min-w-0 md:col-span-2">
+                          <label htmlFor="current-password" className="mb-2 block font-label text-xs font-bold uppercase tracking-[0.22em] text-secondary dark:text-gray-300">Mật khẩu hiện tại</label>
+                          <input
+                            id="current-password"
+                            type="password"
+                            autoComplete="current-password"
+                            value={passwordForm.currentPassword}
+                            onChange={(event) => setPasswordForm((current) => ({ ...current, currentPassword: event.target.value }))}
+                            className="density-control w-full min-w-0 max-w-full rounded-2xl border border-outline-variant/60 bg-surface-container-lowest outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+                          />
                         </div>
                         <div className="min-w-0">
                           <label className="mb-2 block font-label text-xs font-bold uppercase tracking-[0.22em] text-secondary dark:text-gray-300">Mật khẩu mới</label>

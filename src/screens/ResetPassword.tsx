@@ -5,28 +5,26 @@ import { useAuth } from '../context/AuthContext';
 
 export function ResetPassword() {
   const {
-    session,
     isAuthLoading,
     isPasswordRecovery,
     authError,
     clearAuthFeedback,
-    updatePassword,
-    signOut,
+    resetPassword,
     cancelPasswordRecovery,
   } = useAuth();
   const navigate = useNavigate();
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
-  const [stage, setStage] = useState<'editing' | 'submitting' | 'signout-error' | 'complete'>('editing');
+  const [stage, setStage] = useState<'editing' | 'submitting' | 'complete'>('editing');
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setLocalError(null);
     clearAuthFeedback();
 
-    if (password.length < 6) {
-      setLocalError('Mật khẩu mới cần có ít nhất 6 ký tự.');
+    if (password.length < 8) {
+      setLocalError('Mật khẩu mới cần có ít nhất 8 ký tự.');
       return;
     }
 
@@ -37,32 +35,14 @@ export function ResetPassword() {
 
     setStage('submitting');
     try {
-      await updatePassword(password);
+      await resetPassword(password);
       setPassword('');
       setConfirmPassword('');
-      try {
-        await signOut();
-        setStage('complete');
-      } catch {
-        setLocalError('Mật khẩu đã được đổi nhưng chưa thể đăng xuất mọi thiết bị. Hãy thử lại thao tác đăng xuất.');
-        setStage('signout-error');
-      }
+      setStage('complete');
+      navigate('/reset-password', { replace: true });
     } catch {
       // AuthContext already exposes localized feedback for auth failures.
       setStage('editing');
-    }
-  };
-
-  const retrySignOut = async () => {
-    setLocalError(null);
-    clearAuthFeedback();
-    setStage('submitting');
-    try {
-      await signOut();
-      setStage('complete');
-    } catch {
-      setLocalError('Vẫn chưa thể đăng xuất mọi thiết bị. Vui lòng kiểm tra kết nối và thử lại.');
-      setStage('signout-error');
     }
   };
 
@@ -108,7 +88,7 @@ export function ResetPassword() {
               Đăng nhập bằng mật khẩu mới
             </Link>
           </div>
-        ) : !session || !isPasswordRecovery ? (
+        ) : !isPasswordRecovery ? (
           <div>
             <div className="rounded-2xl bg-error-container px-4 py-3 text-sm font-medium text-on-error-container">
               Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Hãy yêu cầu một email mới.
@@ -116,19 +96,6 @@ export function ResetPassword() {
             <Link to="/login" className="density-button mt-6 flex w-full items-center justify-center rounded-2xl bg-slate-950 font-headline text-lg font-bold text-white transition hover:opacity-95">
               Quay lại đăng nhập
             </Link>
-          </div>
-        ) : stage === 'signout-error' ? (
-          <div>
-            <div className="rounded-2xl bg-error-container px-4 py-3 text-sm font-medium text-on-error-container">
-              {localError || authError || 'Không thể đăng xuất mọi thiết bị.'}
-            </div>
-            <button
-              type="button"
-              onClick={() => { void retrySignOut(); }}
-              className="density-button mt-6 w-full rounded-2xl bg-slate-950 font-headline text-lg font-bold text-white transition hover:opacity-95"
-            >
-              Thử đăng xuất lại
-            </button>
           </div>
         ) : (
           <form className="space-y-4" onSubmit={(event) => { void handleSubmit(event); }}>
@@ -146,7 +113,7 @@ export function ResetPassword() {
                 autoComplete="new-password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                placeholder="Tối thiểu 6 ký tự"
+                placeholder="Tối thiểu 8 ký tự"
                 className="density-control w-full rounded-2xl border border-[#0b1213]/60 bg-surface-container-lowest text-base text-on-surface outline-none transition placeholder:text-secondary/80 focus:border-primary focus:ring-2 focus:ring-primary/30 dark:border-[#fff4e6]/55"
               />
             </div>

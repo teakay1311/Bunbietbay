@@ -71,8 +71,8 @@ export function Login() {
         return;
       }
 
-      if (password.trim().length < 6) {
-        setLocalError('Mật khẩu cần có ít nhất 6 ký tự.');
+      if (passwordMode === 'signup' && password.length < 8) {
+        setLocalError('Mật khẩu cần có ít nhất 8 ký tự.');
         return;
       }
 
@@ -211,7 +211,7 @@ export function Login() {
                       type="password"
                       value={password}
                       onChange={(event) => setPassword(event.target.value)}
-                      placeholder="Tối thiểu 6 ký tự"
+                      autoComplete={passwordMode === 'signup' ? 'new-password' : 'current-password'}
                       className="density-control w-full rounded-2xl border border-[#0b1213]/60 bg-surface-container-lowest text-base text-on-surface outline-none transition placeholder:text-secondary/80 focus:border-primary focus:ring-2 focus:ring-primary/30 dark:border-[#fff4e6]/55"
                     />
                   </div>
